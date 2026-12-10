@@ -44,6 +44,13 @@ import { all } from "axios"
 import { getCallDescription, isWebsiteComplaint } from "../../../utils/callDescription"
 import "../../../components/secondaryUser/WebsiteComplaintRow.css"
 
+const matchesBranch = (branchNames, branchName) => {
+  const normalizedBranch = String(branchName || "").trim().toLowerCase()
+  return Array.isArray(branchNames) && branchNames.some(
+    (branch) => String(branch || "").trim().toLowerCase() === normalizedBranch
+  )
+}
+
 const CallregistrationList = () => {
   const navigate = useNavigate()
 const userRole=useSelector((user)=>user.auth.user.role)
@@ -323,19 +330,12 @@ console.log("ddddddddddddddddddd",announcementlist)
       console.log(callscount)
       const a = callscount.filter((t) => t.customerName === "abhidas")
       console.log(a)
-      const brancharray = [selectedCompanyBranch]
       const filtered = callscount.filter(
         (call) =>
           Array.isArray(call?.callregistration) &&
-          call.callregistration.some((registration) => {
-            const hasMatchingBranch =
-              Array.isArray(registration?.branchName) &&
-              registration.branchName.some((branch) =>
-                brancharray.includes(branch)
-              )
-
-            return hasMatchingBranch
-          })
+          call.callregistration.some((registration) =>
+            matchesBranch(registration?.branchName, selectedCompanyBranch)
+          )
       )
       setCallList(filtered)
     }
@@ -546,7 +546,7 @@ console.log("ddddddddddddddddddd",announcementlist)
       )
       .filter((item) => {
         if (!branchArray.length) return true
-        return branchArray.some((branch) => item.branchName?.includes(branch))
+        return branchArray.some((branch) => matchesBranch(item.branchName, branch))
       })
       .filter((item) => {
         if (!searchTerm || !searchTerm.trim()) return true
@@ -590,7 +590,7 @@ console.log("ddddddddddddddddddd",announcementlist)
       .flatMap((call) => call.callregistration || [])
       .filter((call) =>
         !branchArray.length ||
-        branchArray.some((branch) => call.branchName?.includes(branch))
+        branchArray.some((branch) => matchesBranch(call.branchName, branch))
       )
       .filter(
         (call) => call?.formdata?.status?.toLowerCase() === "online"
