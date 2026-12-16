@@ -22,6 +22,7 @@ import { toast } from "react-toastify"
 import UseFetch from "../../../hooks/useFetch"
 import AnnouncementBanner from "../../../components/primaryUser/AnnouncementBanner"
 import AnnouncementModal from "../../../components/primaryUser/AnnouncementModal"
+import { LeadhistoryModal } from "../../../components/primaryUser/LeadhistoryModal"
 
 const workStatuses = [
   { label: "All", count: 0, icon: FolderKanban, accent: "slate" },
@@ -218,6 +219,7 @@ const toWorkItem = (lead) => ({
   assignedDeveloper: lead.assignedDeveloper || "",
   assignedDeveloperId: lead.assignedDeveloperId || "",
   projectManager: lead.projectManager || "",
+  projectManagerId: lead.projectManagerId || "",
   allocatedBy: lead.allocatedBy || "",
   allocatedTo: lead.allocatedTo || lead.assignedDeveloper || "",
   isSelfAllocated: Boolean(lead.isSelfAllocated),
@@ -254,6 +256,7 @@ export default function ResearchandDevelopement() {
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState("")
   const [developmentStaff, setDevelopmentStaff] = useState([])
+  const [projectManagers, setProjectManagers] = useState([])
   const [nextAllocationTasks, setNextAllocationTasks] = useState([])
   const [refreshKey, setRefreshKey] = useState(0)
   const [selectedWork, setSelectedWork] = useState(null)
@@ -263,6 +266,7 @@ export default function ResearchandDevelopement() {
   const [endTaskWork, setEndTaskWork] = useState(null)
   const [taskDescription, setTaskDescription] = useState("")
   const [timelineWork, setTimelineWork] = useState(null)
+  const [historyWork, setHistoryWork] = useState(null)
   const [descriptionWork, setDescriptionWork] = useState(null)
   const [activeStatusFilter, setActiveStatusFilter] = useState("New")
   const [completedFilterMenu, setCompletedFilterMenu] = useState(null)
@@ -321,15 +325,27 @@ export default function ResearchandDevelopement() {
       try {
         const response = await api.get("/auth/getallUsers?isVerified=true")
         const users = response.data?.data?.allusers || []
-        const researchAndDevelopmentUsers = users.filter(
+        const verifiedStaff = users.filter(
+          (user) =>
+            user?._id &&
+            user?.isVerified === true &&
+            (String(user?.role || "").toLowerCase() === "staff" || Boolean(user?.department))
+        )
+        const researchAndDevelopmentUsers = verifiedStaff.filter(
           (user) =>
             user.department?.department?.trim().toLowerCase() ===
             "research and development"
         )
 
-        if (active) setDevelopmentStaff(researchAndDevelopmentUsers)
+        if (active) {
+          setDevelopmentStaff(researchAndDevelopmentUsers)
+          setProjectManagers(verifiedStaff)
+        }
       } catch {
-        if (active) setDevelopmentStaff([])
+        if (active) {
+          setDevelopmentStaff([])
+          setProjectManagers([])
+        }
       }
     }
 
@@ -403,7 +419,7 @@ export default function ResearchandDevelopement() {
     return leftTime - rightTime
   })
   const showAllocationColumns = activeStatusFilter !== "New"
-  const tableColumnCount = showAllocationColumns ? 12 : 8
+  const tableColumnCount = showAllocationColumns ? 13 : 9
   const announcement = announcementList?.[0]?.announcement
     ? announcementList[0]
     : { announcementTitle: "Announcements", announcement: "There are no announcements at the moment.", postedBy: "CAMET CRM" }
@@ -422,7 +438,7 @@ export default function ResearchandDevelopement() {
       allocationDate: item.followupClosedDate,
       allocationTime: getCurrentTime(),
       assignedBy: loggedUser?.name || "",
-      projectManager: item.projectManager || "",
+      projectManager: item.projectManagerId || "",
       assignedDeveloper: item.assignedDeveloper || "",
       priority: item.priority,
       expectedCompletionDate: item.expectedCompletionDate
@@ -493,12 +509,30 @@ export default function ResearchandDevelopement() {
     }
   }
 
+  const openEventLog = async (item) => {
+    setHistoryWork({ leadId: item.id, historyList: [] })
+    setModal("history")
+
+    try {
+      const response = await api.get("/lead/getSelectedLead", {
+        params: { leadId: item.leadDocId }
+      })
+      setHistoryWork({
+        leadId: item.id,
+        historyList: response.data?.data?.[0]?.activityLog || []
+      })
+    } catch {
+      toast.error("Unable to load lead event log")
+    }
+  }
+
   const saveAllocation = async (event) => {
     event.preventDefault()
     try {
       await api.post("/lead/rnd-allocation", {
         leadDocId: selectedWork.leadDocId,
         allocatedTo: allocation.assignedDeveloper,
+        projectManager: allocation.projectManager,
         allocationDate: allocation.allocationDate,
         allocationTime: allocation.allocationTime,
         expectedCompletionDate: allocation.expectedCompletionDate
@@ -684,9 +718,9 @@ export default function ResearchandDevelopement() {
             </div>}</div>
           </div>
 
-          <div className="hidden min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:block">
-            <table className="w-full table-fixed text-left text-xs">
-              <thead className="sticky top-0 z-20 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 shadow-sm"><tr><th className="w-[52px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold">S.No.</th><th className="w-[60px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Lead ID</th><th className="w-[120px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Customer</th>{showAllocationColumns && <><th className="w-[160px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Task title</th><th className="hidden w-[110px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold lg:table-cell">Developer</th><th className="hidden w-[80px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold xl:table-cell">Priority</th><th className="hidden w-[80px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold xl:table-cell">Remaining</th></>}<th className="w-[90px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Status</th><th className="w-[110px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold">Start</th><th className="w-[52px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold">End</th><th className="hidden w-[52px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold xl:table-cell">Timeline</th><th className="w-[90px] whitespace-nowrap bg-slate-50 px-2 py-2 text-center font-semibold">Action</th></tr></thead>
+          <div className="hidden min-h-0 flex-1 overflow-auto md:block">
+            <table className="min-w-[1300px] w-full table-fixed text-left text-xs">
+              <thead className="sticky top-0 z-20 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 shadow-sm"><tr><th className="w-[60px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Lead ID</th><th className="w-[120px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Customer</th><th className="hidden w-[110px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold xl:table-cell">Project Manager</th>{showAllocationColumns && <><th className="w-[160px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Task title</th><th className="hidden w-[110px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold lg:table-cell">Developer</th><th className="hidden w-[80px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold xl:table-cell">Priority</th><th className="hidden w-[80px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold xl:table-cell">Remaining</th></>}<th className="w-[90px] whitespace-nowrap bg-slate-50 px-3 py-2 font-semibold">Status</th><th className="w-[110px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold">Start</th><th className="w-[52px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold">End</th><th className="hidden w-[52px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold xl:table-cell">Timeline</th><th className="w-[52px] whitespace-nowrap bg-slate-50 px-3 py-2 text-center font-semibold">Event Log</th><th className="w-[90px] whitespace-nowrap bg-slate-50 px-2 py-2 text-center font-semibold">Action</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {isLoading ? (
                   <tr><td colSpan={tableColumnCount} className="px-5 py-10 text-center text-sm text-slate-500">Loading R&D leads...</td></tr>
@@ -695,7 +729,7 @@ export default function ResearchandDevelopement() {
                 ) : filteredWorkItems.length === 0 ? (
                   <tr><td colSpan={tableColumnCount} className="px-5 py-10 text-center text-sm text-slate-500">No {activeStatusFilter.toLowerCase()} leads found.</td></tr>
                 ) : (
-                  filteredWorkItems.map((item, index) => <WorkRow key={item.leadDocId} serialNumber={index + 1} item={item} showAllocationColumns={showAllocationColumns} canOperate={String(item.assignedDeveloperId) === String(loggedUser?._id)} isActive={Boolean(item.taskStartedAt && !item.taskEndedAt)} onAllocate={openAllocation} onUpdate={openUpdate} onStart={startTask} onEnd={openEndTask} onReject={rejectTask} onDescription={(work) => { setDescriptionWork(work); setModal("description") }} onTimeline={openTimeline} />)
+                  filteredWorkItems.map((item) => <WorkRow key={item.leadDocId} item={item} showAllocationColumns={showAllocationColumns} canOperate={String(item.assignedDeveloperId) === String(loggedUser?._id)} isActive={Boolean(item.taskStartedAt && !item.taskEndedAt)} onAllocate={openAllocation} onUpdate={openUpdate} onStart={startTask} onEnd={openEndTask} onReject={rejectTask} onDescription={(work) => { setDescriptionWork(work); setModal("description") }} onTimeline={openTimeline} onEventLog={openEventLog} />)
                 )}
               </tbody>
             </table>
@@ -708,10 +742,11 @@ export default function ResearchandDevelopement() {
           </div>
         </section>
       </div>
-      {modal === "allocation" && <AllocationModal work={selectedWork} value={allocation} developmentStaff={developmentStaff} onChange={setAllocation} onClose={() => setModal(null)} onSubmit={saveAllocation} />}
+      {modal === "allocation" && <AllocationModal work={selectedWork} value={allocation} developmentStaff={developmentStaff} projectManagers={projectManagers} onChange={setAllocation} onClose={() => setModal(null)} onSubmit={saveAllocation} />}
       {modal === "update" && <WorkUpdateModal work={selectedWork} value={update} developmentStaff={developmentStaff} onChange={setUpdate} onClose={() => setModal(null)} onSubmit={saveUpdate} />}
       {modal === "end-task" && <EndTaskModal work={endTaskWork} value={taskDescription} onChange={setTaskDescription} onClose={() => setModal(null)} onSubmit={saveEndTask} />}
       {modal === "timeline" && <TaskTimelineModal work={timelineWork} onClose={() => setModal(null)} />}
+      {modal === "history" && <LeadhistoryModal selectedLeadId={historyWork?.leadId} historyList={historyWork?.historyList} handlecloseModal={() => setModal(null)} />}
       {modal === "description" && <WorkDescriptionModal work={descriptionWork} onClose={() => setModal(null)} />}
       {openAnnouncementPopup && <AnnouncementModal open={openAnnouncementPopup} isAdmin={loggedUser?.role === "Admin"} announcements={announcement} onSubmit={saveAnnouncement} onClose={() => setOpenAnnouncementPopup(false)} onSuccess={() => setOpenAnnouncementPopup(false)} />}
     </main>
@@ -722,7 +757,7 @@ function CellTooltip({ value, className = "" }) {
   return <span className="group relative block min-w-0"><span className={`block truncate ${className}`}>{value}</span><span role="tooltip" className="pointer-events-none invisible absolute left-0 top-[calc(100%+6px)] z-30 max-w-64 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium normal-case text-white opacity-0 shadow-lg transition group-hover:visible group-hover:opacity-100">{value}</span></span>
 }
 
-function WorkRow({ serialNumber, item, showAllocationColumns, canOperate, isActive, onAllocate, onUpdate, onStart, onEnd, onReject, onDescription, onTimeline }) {
+function WorkRow({ item, showAllocationColumns, canOperate, isActive, onAllocate, onUpdate, onStart, onEnd, onReject, onDescription, onTimeline, onEventLog }) {
   const isAllocated = Boolean(item.assignedDeveloper) && item.status !== "New"
   const isStartEndBlocked = ["Hold", "Completed"].includes(item.status)
   const isCompleted = item.status === "Completed"
@@ -741,7 +776,7 @@ function WorkRow({ serialNumber, item, showAllocationColumns, canOperate, isActi
       : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
   const blockedTitle = isStartEndBlocked ? "Tasks on hold or completed cannot be started or ended" : !isAllocated ? "Allocate a developer first" : "Only the assigned developer can start or end this task"
   const title = item.taskTitle || item.work
-  return <tr className="text-slate-600 transition hover:bg-slate-50/80"><td className="whitespace-nowrap px-3 py-2 text-center font-semibold text-slate-500">{serialNumber}</td><td className="whitespace-nowrap px-3 py-2 font-semibold text-blue-600">{item.id}</td><td className="px-3 py-2"><CellTooltip value={item.customer} className="font-medium uppercase text-slate-700" /></td>{showAllocationColumns && <><td className="px-3 py-2">{isAllocated && <span className="group relative block min-w-0"><button type="button" onClick={() => onDescription(item)} className="block w-full truncate text-left font-semibold text-blue-600 transition hover:text-blue-800 hover:underline" title="View task description">{title}</button><span role="tooltip" className="pointer-events-none invisible absolute left-0 top-[calc(100%+6px)] z-30 max-w-64 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg transition group-hover:visible group-hover:opacity-100">{title}</span></span>}</td><td className="hidden px-3 py-2 lg:table-cell">{isAllocated && <CellTooltip value={item.assignedDeveloper || "-"} className="font-medium text-slate-700" />}</td><td className="hidden px-3 py-2 xl:table-cell">{isAllocated && <Badge className={priorityStyles[item.priority]}>{item.priority}</Badge>}</td><td className="hidden whitespace-nowrap px-3 py-2 font-semibold text-slate-600 xl:table-cell">{isAllocated && remainingDays}</td></>}<td className="px-3 py-2"><Badge className={statusStyles[item.status]}>{item.status}</Badge></td><td className="px-3 py-2 text-center"><button type="button" disabled={startDisabled} onClick={() => onStart(item)} title={startDisabled ? blockedTitle : "Start task"} className={`inline-flex h-8 max-w-full items-center gap-1 truncate rounded-md px-2 text-xs font-bold transition ${startClass}`}><Play size={13} strokeWidth={2.5} /><span className="truncate">{isCompleted ? "Completed" : startedAt ? `Running · ${workedDuration}` : "Start"}</span></button></td><td className="px-3 py-2 text-center"><button type="button" disabled={endDisabled} onClick={() => onEnd(item)} title={endDisabled ? blockedTitle : "End task"} className={`inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-semibold transition ${endDisabled ? disabledClass : "bg-rose-50 text-rose-600 hover:bg-rose-100"}`}><Square size={12} />End</button></td><td className="hidden px-3 py-2 text-center xl:table-cell"><button type="button" disabled={!isAllocated} onClick={() => onTimeline(item)} title={isAllocated ? "View Coding & QC timeline" : "Allocate a developer first"} className={`inline-grid h-8 w-8 place-items-center rounded-md transition ${isAllocated ? "bg-violet-50 text-violet-600 hover:bg-violet-100" : disabledClass}`}><Clock3 size={14} /></button></td><td className="px-2 py-2 text-center"><div className="flex justify-center gap-1.5"><button type="button" onClick={() => isAllocated ? onUpdate(item) : onAllocate(item)} title={isAllocated ? "Task status" : "Allocate work"} className="inline-grid h-9 w-9 place-items-center rounded-lg bg-blue-50 text-blue-600 transition hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-300">{isAllocated ? <Pencil size={17} /> : <UserRoundCheck size={18} />}</button>{(isAllocated || item.status === "New") && <button type="button" onClick={() => onReject(item)} title="Reject Coding & QC task" className="inline-grid h-9 w-9 place-items-center rounded-lg bg-rose-50 text-rose-600 transition hover:bg-rose-100 focus:outline-none focus:ring-2 focus:ring-rose-200"><X size={17} strokeWidth={2.5} /></button>}</div></td></tr>
+  return <tr className="text-slate-600 transition hover:bg-slate-50/80"><td className="whitespace-nowrap px-3 py-2 font-semibold text-blue-600">{item.id}</td><td className="px-3 py-2"><CellTooltip value={item.customer} className="font-medium uppercase text-slate-700" /></td><td className="hidden px-3 py-2 xl:table-cell"><CellTooltip value={item.projectManager || "-"} className="font-medium text-slate-700" /></td>{showAllocationColumns && <><td className="px-3 py-2">{isAllocated && <span className="group relative block min-w-0"><button type="button" onClick={() => onDescription(item)} className="block w-full truncate text-left font-semibold text-blue-600 transition hover:text-blue-800 hover:underline" title="View task description">{title}</button><span role="tooltip" className="pointer-events-none invisible absolute left-0 top-[calc(100%+6px)] z-30 max-w-64 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg transition group-hover:visible group-hover:opacity-100">{title}</span></span>}</td><td className="hidden px-3 py-2 lg:table-cell">{isAllocated && <CellTooltip value={item.assignedDeveloper || "-"} className="font-medium text-slate-700" />}</td><td className="hidden px-3 py-2 xl:table-cell">{isAllocated && <Badge className={priorityStyles[item.priority]}>{item.priority}</Badge>}</td><td className="hidden whitespace-nowrap px-3 py-2 font-semibold text-slate-600 xl:table-cell">{isAllocated && remainingDays}</td></>}<td className="px-3 py-2"><Badge className={statusStyles[item.status]}>{item.status}</Badge></td><td className="px-3 py-2 text-center"><button type="button" disabled={startDisabled} onClick={() => onStart(item)} title={startDisabled ? blockedTitle : "Start task"} className={`inline-flex h-8 max-w-full items-center gap-1 truncate rounded-md px-2 text-xs font-bold transition ${startClass}`}><Play size={13} strokeWidth={2.5} /><span className="truncate">{isCompleted ? "Completed" : startedAt ? `Running · ${workedDuration}` : "Start"}</span></button></td><td className="px-3 py-2 text-center"><button type="button" disabled={endDisabled} onClick={() => onEnd(item)} title={endDisabled ? blockedTitle : "End task"} className={`inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-semibold transition ${endDisabled ? disabledClass : "bg-rose-50 text-rose-600 hover:bg-rose-100"}`}><Square size={12} />End</button></td><td className="hidden px-3 py-2 text-center xl:table-cell"><button type="button" disabled={!isAllocated} onClick={() => onTimeline(item)} title={isAllocated ? "View Coding & QC timeline" : "Allocate a developer first"} className={`inline-grid h-8 w-8 place-items-center rounded-md transition ${isAllocated ? "bg-violet-50 text-violet-600 hover:bg-violet-100" : disabledClass}`}><Clock3 size={14} /></button></td><td className="px-3 py-2 text-center"><button type="button" onClick={() => onEventLog(item)} title="View lead event log" className="inline-grid h-8 w-8 place-items-center rounded-md bg-violet-50 text-violet-600 transition hover:bg-violet-100"><Clock3 size={14} /></button></td><td className="px-2 py-2 text-center"><div className="flex justify-center gap-1.5"><button type="button" onClick={() => isAllocated ? onUpdate(item) : onAllocate(item)} title={isAllocated ? "Task status" : "Allocate work"} className="inline-grid h-9 w-9 place-items-center rounded-lg bg-blue-50 text-blue-600 transition hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-300">{isAllocated ? <Pencil size={17} /> : <UserRoundCheck size={18} />}</button>{(isAllocated || item.status === "New") && <button type="button" onClick={() => onReject(item)} title="Reject Coding & QC task" className="inline-grid h-9 w-9 place-items-center rounded-lg bg-rose-50 text-rose-600 transition hover:bg-rose-100 focus:outline-none focus:ring-2 focus:ring-rose-200"><X size={17} strokeWidth={2.5} /></button>}</div></td></tr>
 }
 
 function WorkCard({ item, canOperate, isActive, onAllocate, onUpdate, onStart, onEnd, onReject, onDescription, onTimeline }) {
@@ -770,7 +805,7 @@ function Field({ label, children }) {
 const inputClass = "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
 const selectClass = "h-10 w-full cursor-pointer rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800 shadow-sm outline-none transition hover:border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
 
-function AllocationModal({ work, value, developmentStaff, onChange, onClose, onSubmit }) {
+function AllocationModal({ work, value, developmentStaff, projectManagers, onChange, onClose, onSubmit }) {
   const set = (key, nextValue) => onChange((current) => ({ ...current, [key]: nextValue }))
   return <ModalShell title="Allocate development work" subtitle={`${work.id} · ${work.work}`} onClose={onClose} scrollable={false}>
     <form onSubmit={onSubmit} className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -786,7 +821,7 @@ function AllocationModal({ work, value, developmentStaff, onChange, onClose, onS
 
         <div className="grid min-w-0 gap-4 sm:grid-cols-2">
           <Field label="Assigned by"><input readOnly value={value.assignedBy || "-"} className={inputClass} /></Field>
-          <Field label="Project Manager"><input readOnly value={value.projectManager || "-"} className={inputClass} /></Field>
+          <Field label="Project Manager"><select required value={value.projectManager} onChange={(e) => set("projectManager", e.target.value)} className={selectClass} disabled={projectManagers.length === 0}><option value="">{projectManagers.length ? "Select project manager" : "No staff available"}</option>{projectManagers.map((staff) => <option key={staff._id} value={staff._id}>{staff.name}</option>)}</select></Field>
           <Field label="Assigned developer"><select required value={value.assignedDeveloper} onChange={(e) => set("assignedDeveloper", e.target.value)} className={selectClass} disabled={developmentStaff.length === 0}><option value="">{developmentStaff.length ? "Select R&D staff" : "No R&D staff available"}</option>{developmentStaff.map((staff) => <option key={staff._id} value={staff._id}>{staff.name}</option>)}</select></Field>
           <Field label="Priority"><select value={value.priority} onChange={(e) => set("priority", e.target.value)} className={selectClass}>{["High", "Medium", "Low"].map((priority) => <option key={priority}>{priority}</option>)}</select></Field>
           <section className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
