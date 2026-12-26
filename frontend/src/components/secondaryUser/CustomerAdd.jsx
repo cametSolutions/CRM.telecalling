@@ -39,6 +39,7 @@ const CustomerAdd = ({
 }) => {
   console.log(customer)
   const navigate = useNavigate()
+  const canDeleteProducts = ["admin", "manager"].includes(String(getLocalStorageItem("user")?.role || "").trim().toLowerCase())
   const { setHasUnsavedChanges, requestNavigation } = useUnsavedChanges()
   const {
     register,
@@ -689,6 +690,7 @@ console.log(editIndex)
   }
 
   const handleDelete = (index) => {
+    if (!canDeleteProducts) return
     setTableData((prev) => {
       const removed = prev[index]
       const remaining = prev.filter((_, i) => i !== index)
@@ -2050,7 +2052,7 @@ setTableData((prev) => {
                   icon={<FaLandmark size={12} />}
                   iconBg="bg-[#fff8df]"
                   iconColor="text-[#d1a91b]"
-                  label="Is this customer also a partner?"
+                  label="Is this a referral partner?"
                 >
                   <Controller
                     name="isPartner"
@@ -2175,7 +2177,7 @@ setTableData((prev) => {
                           }
                           line4={isDeactive ? "De Active" : "Active"}
                           onEdit={handleEdit}
-                          onDelete={handleDelete}
+                          onDelete={canDeleteProducts ? handleDelete : undefined}
                         />
                       )
                     })}
@@ -2295,7 +2297,7 @@ setTableData((prev) => {
                           }
                           isCurrentMonthExpiry={isCurrentMonthExpiry}
                           onEdit={handleEdit}
-                          onDelete={handleDelete}
+                          onDelete={canDeleteProducts ? handleDelete : undefined}
                         />
                       )
                     })}
@@ -3216,13 +3218,14 @@ const ProductCircleCard = ({
         >
           <FaEdit size={10} />
         </button>
-        <button
+        {onDelete && <button
           type="button"
           onClick={() => onDelete(actualIndex)}
+          aria-label="Delete product"
           className="rounded-full bg-white p-2 text-red-600 shadow"
         >
           <FaTrash size={10} />
-        </button>
+        </button>}
       </div>
     </div>
   )
