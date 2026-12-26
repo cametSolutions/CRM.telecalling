@@ -17,6 +17,7 @@ import {
   FaLandmark,
 } from "react-icons/fa"
 import Select from "react-select"
+import MyDatePicker from "../../components/common/MyDatePicker"
 import { useForm, Controller } from "react-hook-form"
 import PopUp from "../../components/common/PopUp"
 import { toast } from "react-toastify"
@@ -31,7 +32,7 @@ import FullScreenLoader from "../../components/common/FullScreenLoader"
 const modernMenuSelectStyles = {
   control: (base, state) => ({
     ...base,
-    minHeight: 32,
+    minHeight: 28,
     borderRadius: 8,
     borderColor: state.isFocused ? "#1B2A4A" : "#e2e8f0",
     boxShadow: state.isFocused ? "0 0 0 4px rgba(27, 42, 74, 0.1)" : "0 1px 2px rgba(15, 23, 42, 0.05)",
@@ -39,11 +40,11 @@ const modernMenuSelectStyles = {
     backgroundColor: state.isDisabled ? "#f1f5f9" : "#ffffff",
     "&:hover": { borderColor: state.isFocused ? "#1B2A4A" : "#cbd5e1" }
   }),
-  valueContainer: (base) => ({ ...base, padding: "0 10px" }),
-  singleValue: (base) => ({ ...base, color: "#334155", fontWeight: 500 }),
-  placeholder: (base) => ({ ...base, color: "#94a3b8" }),
+  valueContainer: (base) => ({ ...base, padding: "0 8px" }),
+  singleValue: (base) => ({ ...base, color: "#334155", fontWeight: 500, fontSize: 12 }),
+  placeholder: (base) => ({ ...base, color: "#94a3b8", fontSize: 12 }),
   indicatorSeparator: () => ({ display: "none" }),
-  dropdownIndicator: (base) => ({ ...base, color: "#94a3b8", padding: 6 }),
+  dropdownIndicator: (base) => ({ ...base, color: "#94a3b8", padding: 4 }),
   menu: (base) => ({
     ...base,
     zIndex: 30,
@@ -55,7 +56,8 @@ const modernMenuSelectStyles = {
   menuPortal: (base) => ({ ...base, zIndex: 9999 }),
   option: (base, state) => ({
     ...base,
-    padding: "10px 12px",
+    padding: "6px 10px",
+    fontSize: 12,
     color: state.isSelected ? "#ffffff" : "#334155",
     backgroundColor: state.isSelected
       ? "#1B2A4A"
@@ -63,6 +65,14 @@ const modernMenuSelectStyles = {
         ? "#eff6ff"
         : "#ffffff",
     cursor: "pointer"
+  })
+}
+
+const compactPartnerSelectStyles = {
+  ...modernMenuSelectStyles,
+  option: (base, state) => ({
+    ...modernMenuSelectStyles.option(base, state),
+    padding: "5px 10px"
   })
 }
 
@@ -931,7 +941,8 @@ const BulkLeadSelect = ({
   options = [],
   placeholder,
   disabled = false,
-  onChange
+  onChange,
+  onSearch
 }) => {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
@@ -945,7 +956,7 @@ const BulkLeadSelect = ({
       .toLowerCase()
       .includes(search.trim().toLowerCase())
   )
-  const isSearchable = options.length > 8
+  const isSearchable = Boolean(onSearch) || options.length > 8
 
   useEffect(() => {
     if (!open) return undefined
@@ -1014,7 +1025,7 @@ const BulkLeadSelect = ({
                 <input
                   autoFocus
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={(event) => { setSearch(event.target.value); onSearch?.(event.target.value) }}
                   placeholder="Search..."
                   className="h-7 w-full rounded-md border border-slate-200 bg-slate-50 px-2 text-[11px] text-slate-700 outline-none placeholder:text-slate-400 focus:border-[#1B2A4A] focus:bg-white"
                 />
@@ -1069,6 +1080,7 @@ const BulkLeadWorkspace = ({
   setExpandedCustomerIds,
   productOptions = [],
   customerOptions = [],
+  onCustomerSearch,
   partners = [],
   commonValues,
   setCommonValues,
@@ -1314,7 +1326,7 @@ const BulkLeadWorkspace = ({
             <div className="contents">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1B2A4A] text-[11px] font-bold text-white">{customerIndex + 1}</span>
-                <BulkLeadSelect className="flex-1" value={customer.customerId} options={bulkCustomerOptions} placeholder="Select customer" disabled={isReadOnly} onChange={(event) => selectBulkCustomer(customer.id, event.target.value)} />
+                <BulkLeadSelect className="flex-1" value={customer.customerId} options={bulkCustomerOptions} placeholder="Select customer" disabled={isReadOnly} onSearch={onCustomerSearch} onChange={(event) => selectBulkCustomer(customer.id, event.target.value)} />
                 {hasDuplicateProduct && <span title="Duplicate customer-product row. It will still be created after review." className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-amber-500 text-[11px] font-bold text-white">!</span>}
               </div>
               <input
@@ -1782,6 +1794,9 @@ const LeadMaster = ({
   const [selectedLicense, setSelectedLicense] = useState(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [customerOptions, setCustomerOptions] = useState([])
+  const hydratedLeadRef = useRef(null)
+  const [customerSearch, setCustomerSearch] = useState("")
+  const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState("")
   const [isleadForOpen, setIsleadForOpen] = useState(false)
   const [isLicenseOpen, setIslicenseOpen] = useState(false)
   const [branches, setBranches] = useState([])
@@ -2025,6 +2040,12 @@ console.log(originalCustomerTableData)
 
   const { data: alluser, loading: usersLoading } = UseFetch("/auth/getallUsers")
   const { data: partnerCustomers } = UseFetch("/customer/getPartnerCustomers")
+  const useRemoteCustomerSearch = (process === "Registration" && !Data) || process === "edit"
+  const initialLeadCustomerId = Data?.[0]?.customerName?._id || ""
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedCustomerSearch(customerSearch.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [customerSearch])
   const {
     data: customerData,
     loading: customerLoading,
@@ -2032,7 +2053,7 @@ console.log(originalCustomerTableData)
   } = UseFetch(
     loggeduser &&
       selectedBranch &&
-      `/customer/getallCustomer?branchSelected=${selectedBranch}`,
+      `/customer/getallCustomer?branchSelected=${selectedBranch}${process === "Registration" && !Data ? "&compact=true" : ""}${useRemoteCustomerSearch ? `&limited=true&search=${encodeURIComponent(debouncedCustomerSearch)}&customerId=${encodeURIComponent(initialLeadCustomerId)}` : ""}`,
     { cacheTime: 5 * 60 * 1000 }
   )
   // Partner Selection uses customer records that are explicitly marked as
@@ -2044,7 +2065,16 @@ console.log(originalCustomerTableData)
           customerId: String(customer._id),
           value: String(customer._id),
           label: customer.customerName || "Unnamed partner",
-          mobile: customer.mobile || ""
+          contactPerson: customer.contactPerson || "",
+          mobile: customer.mobile || "",
+          searchText: [
+            customer.customerName,
+            customer.contactPerson,
+            customer.mobile
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase()
         })),
     [partnerCustomers]
   )
@@ -2306,8 +2336,10 @@ console.log(originalCustomerTableData)
       Data.length > 0 &&
       customerOptions &&
       customerOptions.length &&
-      loggeduser
+      loggeduser &&
+      hydratedLeadRef.current !== Data[0]
     ) {
+      hydratedLeadRef.current = Data[0]
       if (Data[0]?.selfAllocation) {
         setselfAllocationChangable(false)
       }
@@ -2794,7 +2826,7 @@ console.log(licenses)
   }, [onClosingDraftChange, process, selectedleadlist, watchMain])
 
   useEffect(() => {
-    if (customerData && customerData.length > 0) {
+    if (Array.isArray(customerData)) {
       setallcustomer(customerData)
       setcustomerapichange(false)
     }
@@ -2816,7 +2848,7 @@ console.log(licenses)
     setcustomerTableData(unique)
   }, [originalCustomerTableData, temporaryCustomerTableData])
   useEffect(() => {
-    if (customerData && customerData.length && selectedBranch) {
+    if (Array.isArray(customerData) && selectedBranch) {
       const primaryProductIds = new Set(
         (leadList || [])
           .filter(
@@ -2936,7 +2968,15 @@ console.log(licenses)
             .toLowerCase()
         }]
       })
-      setCustomerOptions(options)
+      setCustomerOptions((previous) => {
+        if (!useRemoteCustomerSearch) return options
+        const selectedIds = new Set([
+          String(selectedCustomer?.value || ""),
+          ...bulkLeadCustomers.map((customer) => String(customer.customerId || ""))
+        ])
+        const optionKeys = new Set(options.map((option) => option.optionId))
+        return [...options, ...previous.filter((option) => selectedIds.has(String(option.value)) && !optionKeys.has(option.optionId))]
+      })
     }
   }, [customerData, leadList, selectedBranch])
 
@@ -5529,9 +5569,9 @@ console.log(licenses)
           }`}
           style={{
             opacity:
-              productLoading || usersLoading || customerLoading ? 0.2 : 1,
+              productLoading || usersLoading || (customerLoading && !useRemoteCustomerSearch) ? 0.2 : 1,
             pointerEvents:
-              productLoading || usersLoading || customerLoading
+              productLoading || usersLoading || (customerLoading && !useRemoteCustomerSearch)
                 ? "none"
                 : "auto",
             transition: "opacity 0.3s ease-in-out"
@@ -5601,6 +5641,7 @@ convertexcel
                   setExpandedCustomerIds={setExpandedBulkCustomerIds}
                   productOptions={bulkProductOptions}
                   customerOptions={customerOptions}
+                  onCustomerSearch={useRemoteCustomerSearch ? setCustomerSearch : undefined}
                   partners={partner}
                   commonValues={bulkCommonValues}
                   setCommonValues={setBulkCommonValues}
@@ -5633,25 +5674,27 @@ convertexcel
                           isDisabled={isReadOnly}
                           isSearchable
                           placeholder="Search customer, mobile, product or license..."
-                          noOptionsMessage={() => "No matching customer found"}
+                          noOptionsMessage={() => customerLoading ? "Searching customers..." : "No matching customer found"}
+                          isLoading={customerLoading}
+                          onInputChange={(input, action) => { if (useRemoteCustomerSearch && action.action === "input-change") setCustomerSearch(input) }}
                           value={
                             customerOptions.length > 0
                               ? (customerOptions.find(
                                   (o) => o.value === watchMain("customerName")
-                                ) ?? null)
-                              : null
+                                ) ?? (selectedCustomer?.value === watchMain("customerName") ? selectedCustomer : null))
+                              : (selectedCustomer?.value === watchMain("customerName") ? selectedCustomer : null)
                           }
                           getOptionLabel={(o) => o.label}
                           getOptionValue={(o) => o.optionId}
-                          filterOption={customFilter}
+                          filterOption={useRemoteCustomerSearch ? null : customFilter}
                           formatOptionLabel={(option, { context }) =>
                             context === "menu" ? (
                               <div className="flex min-w-0 items-center justify-between gap-3 py-0.5">
                                 <div className="min-w-0">
-                                  <p className="truncate font-semibold text-slate-800">
+                                  <p className="truncate text-xs font-semibold text-slate-800">
                                     {option.label}
                                   </p>
-                                  <p className="truncate text-[11px] text-slate-500">
+                                  <p className="truncate text-[10px] text-slate-500">
                                     {option.mobile || "No mobile"}
                                     {option.productName && ` · ${option.productName}`}
                                   </p>
@@ -5692,7 +5735,7 @@ convertexcel
                           styles={{
                             control: (base, state) => ({
                               ...base,
-                              minHeight: 32,
+                              minHeight: 28,
                               borderRadius: 8,
                               borderColor: state.isFocused ? "#1B2A4A" : "#CBD5E1",
                               backgroundColor: state.isDisabled ? "#F1F5F9" : "#FFFFFF",
@@ -5714,24 +5757,24 @@ convertexcel
                             placeholder: (base) => ({
                               ...base,
                               color: "#94A3B8",
-                              fontSize: 13
+                              fontSize: 12
                             }),
                             singleValue: (base) => ({
                               ...base,
                               color: "#1E293B",
-                              fontSize: 13,
+                              fontSize: 12,
                               fontWeight: 600
                             }),
                             input: (base) => ({
                               ...base,
                               color: "#1E293B",
-                              fontSize: 13
+                              fontSize: 12
                             }),
                             indicatorSeparator: () => ({ display: "none" }),
                             dropdownIndicator: (base, state) => ({
                               ...base,
                               color: state.isFocused ? "#1B2A4A" : "#64748B",
-                              padding: 5,
+                              padding: 4,
                               "&:hover": { color: "#1B2A4A" }
                             }),
                             menu: (base) => ({
@@ -5745,13 +5788,13 @@ convertexcel
                             menuList: (base) => ({
                               ...base,
                               maxHeight: 240,
-                              padding: 4
+                              padding: 2
                             }),
                             option: (base, state) => ({
                               ...base,
-                              marginBottom: 2,
+                              marginBottom: 0,
                               borderRadius: 7,
-                              padding: "7px 9px",
+                              padding: "4px 8px",
                               color: "#1E293B",
                               backgroundColor: state.isSelected
                                 ? "#DBEAFE"
@@ -5853,7 +5896,7 @@ convertexcel
                       {...registerMain("email")}
                       disabled={isReadOnly}
                       placeholder="Email..."
-                      className={`h-8 w-full border border-gray-300 rounded px-3 text-sm outline-none bg-[#EEF2F8] ${
+                      className={`h-7 w-full border border-gray-300 rounded px-2 text-xs outline-none bg-[#EEF2F8] ${
                         isReadOnly ? "cursor-not-allowed opacity-70" : ""
                       }`}
                     />
@@ -5866,7 +5909,7 @@ convertexcel
                       {...registerMain("phone")}
                       disabled={isReadOnly}
                       placeholder="Landline..."
-                      className={`h-8 w-full border border-gray-300 rounded px-3 text-sm outline-none bg-[#EEF2F8] ${
+                      className={`h-7 w-full border border-gray-300 rounded px-2 text-xs outline-none bg-[#EEF2F8] ${
                         isReadOnly ? "cursor-not-allowed opacity-70" : ""
                       }`}
                     />
@@ -5883,7 +5926,7 @@ convertexcel
                         isMobileTypedByUser.current = true
                         mobileRegister.onChange(e)
                       }}
-                      className={`h-8 w-full border border-gray-300 rounded px-3 text-sm outline-none bg-[#EEF2F8] ${
+                      className={`h-7 w-full border border-gray-300 rounded px-2 text-xs outline-none bg-[#EEF2F8] ${
                         isReadOnly ? "cursor-not-allowed opacity-70" : ""
                       }`}
                     />
@@ -5937,21 +5980,41 @@ convertexcel
                       control={controlMain}
                       render={({ field }) => (
                         <Select
-                          value={partnerCustomerOptions
-                            .map((partnerCustomer) => ({
-                              value: partnerCustomer.value,
-                              label: `${partnerCustomer.label}${partnerCustomer.mobile ? ` - ${partnerCustomer.mobile}` : ""}`
-                            }))
-                            .find((option) => option.value === field.value) || null}
+                          value={
+                            partnerCustomerOptions.find(
+                              (option) => option.value === field.value
+                            ) || null
+                          }
                           onChange={(option) => field.onChange(option?.value || "")}
                           isDisabled={isReadOnly}
                           isSearchable
                           placeholder="Search or select partner"
-                          options={partnerCustomerOptions.map((partnerCustomer) => ({
-                            value: partnerCustomer.value,
-                            label: `${partnerCustomer.label}${partnerCustomer.mobile ? ` - ${partnerCustomer.mobile}` : ""}`
-                          }))}
-                          styles={modernMenuSelectStyles}
+                          options={partnerCustomerOptions}
+                          getOptionLabel={(option) => option.label}
+                          getOptionValue={(option) => option.value}
+                          filterOption={customFilter}
+                          formatOptionLabel={(option, { context }) =>
+                            context === "menu" ? (
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-slate-800">
+                                  {option.label}
+                                </p>
+                                <p className="truncate text-[10px] text-slate-500">
+                                  {option.contactPerson || "No contact person"}
+                                  {option.mobile && ` · ${option.mobile}`}
+                                </p>
+                              </div>
+                            ) : (
+                              `${option.label}${
+                                option.contactPerson
+                                  ? ` - ${option.contactPerson}`
+                                  : option.mobile
+                                    ? ` - ${option.mobile}`
+                                    : ""
+                              }`
+                            )
+                          }
+                          styles={compactPartnerSelectStyles}
                           menuPortalTarget={typeof document === "undefined" ? null : document.body}
                           noOptionsMessage={() => "No matching partner found"}
                         />
@@ -6087,12 +6150,21 @@ convertexcel
                       <label className="block text-xs font-semibold text-gray-600 mb-1">
                         Due Date
                       </label>
-                      <input
-                        type="date"
-                        {...registerMain("dueDate", {
-                          required: "Due Date is required"
-                        })}
-                        className="h-8 w-full border border-gray-300 rounded px-3 text-sm outline-none bg-[#EEF2F8]"
+                      <Controller
+                        name="dueDate"
+                        control={controlMain}
+                        rules={{ required: "Due Date is required" }}
+                        render={({ field }) => (
+                          <MyDatePicker
+                            dates={{ startDate: field.value ? new Date(`${String(field.value).slice(0, 10)}T00:00:00`) : null }}
+                            setDates={(update) => {
+                              const { startDate: date } = update({ startDate: field.value ? new Date(`${String(field.value).slice(0, 10)}T00:00:00`) : null })
+                              field.onChange(date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}` : "")
+                              field.onBlur()
+                            }}
+                            single startLabel="Due Date" compact fullWidth inlineOnMobile hideLabels paymentHistoryStyle view={isReadOnly}
+                          />
+                        )}
                       />
                       {errorsMain.dueDate && (
                         <p className="text-red-500 text-xs mt-1">

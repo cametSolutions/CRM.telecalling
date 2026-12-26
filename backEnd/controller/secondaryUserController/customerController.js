@@ -709,7 +709,7 @@ export const GetallPartners = async (req, res) => {
 export const GetPartnerCustomers = async (req, res) => {
   try {
     const customers = await Customer.find({ isPartner: true })
-      .select("customerName")
+      .select("customerName contactPerson mobile")
       .sort({ customerName: 1 })
       .lean()
 
@@ -906,7 +906,7 @@ export const UpdateServices = async (req, res) => {
 }
 export const GetselectedDateCalls = async (req, res) => {
   try {
-    const { startDate, endDate } = req.query
+    const { startDate, endDate, branchName } = req.query
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1)
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 50, 1), 100)
     const skip = (page - 1) * limit
@@ -1140,7 +1140,8 @@ export const GetselectedDateCalls = async (req, res) => {
     const summaryRangePipeline = [
       {
         $match: {
-          "callregistration.timedata.startTime": { $gte: start, $lte: end }
+          "callregistration.timedata.startTime": { $gte: start, $lte: end },
+          ...(branchName ? { "callregistration.branchName": branchName } : {})
         }
       },
       {
@@ -1154,7 +1155,10 @@ export const GetselectedDateCalls = async (req, res) => {
                 $and: [
                   { $ne: ["$$call.timedata.startTime", null] },
                   { $gte: ["$$call.timedata.startTime", start] },
-                  { $lte: ["$$call.timedata.startTime", end] }
+                  { $lte: ["$$call.timedata.startTime", end] },
+                  ...(branchName
+                    ? [{ $in: [branchName, { $ifNull: ["$$call.branchName", []] }] }]
+                    : [])
                 ]
               }
             }
@@ -2461,9 +2465,185 @@ export const GetallproductmissingCustomer = async (req, res) => {
     return res.status(500).json({ message: "Internal server error" })
   }
 }
+export const GetSummaryCustomerCalls = async (req, res) => {
+  try {
+    const { startDate, endDate, branchName } = req.query
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1)
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 50, 1), 100)
+    const start = new Date(startDate)
+    const end = new Date(endDate)
+    start.setHours(0, 0, 0, 0)
+    end.setHours(23, 59, 59, 999)
+
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+      return res.status(400).json({ message: "A valid start and end date are required" })
+    }
+
+    const todayStart = new Date()
+    todayStart.setHours(0, 0, 0, 0)
+    const todayEnd = new Date(todayStart)
+    todayEnd.setHours(23, 59, 59, 999)
+    const callMatch = {
+      "callregistration.timedata.startTime": { $gte: start, $lte: end },
+      ...(branchName ? { "callregistration.branchName": branchName } : {})
+    }
+
+    const rows = await CallRegistration.aggregate([
+      { $match: callMatch },
+      { $unwind: "$callregistration" },
+      {
+        $match: {
+          "callregistration.timedata.startTime": { $gte: start, $lte: end },
+          ...(branchName ? { "callregistration.branchName": branchName } : {})
+        }
+      },
+      {
+        $group: {
+          _id: "$customerid",
+          customerName: { $first: "$customerName" },
+          totalCalls: { $sum: 1 },
+          solvedCalls: {
+            $sum: { $cond: [{ $eq: ["$callregistration.formdata.status", "solved"] }, 1, 0] }
+          },
+          todaysCalls: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $gte: ["$callregistration.timedata.startTime", todayStart] },
+                    { $lte: ["$callregistration.timedata.startTime", todayEnd] }
+                  ]
+                },
+                1,
+                0
+              ]
+            }
+          },
+          totalDurationSeconds: {
+            $sum: {
+              $max: [
+                0,
+                {
+                  $floor: {
+                    $divide: [
+                      { $subtract: ["$callregistration.timedata.endTime", "$callregistration.timedata.startTime"] },
+                      1000
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          mobileNumbers: { $addToSet: "$callregistration.formdata.incomingNumber" },
+          serialNumbers: { $addToSet: "$callregistration.license" },
+          branchGroups: { $addToSet: "$callregistration.branchName" }
+        }
+      },
+      { $sort: { customerName: 1, _id: 1 } },
+      { $skip: (page - 1) * limit },
+      { $limit: limit + 1 },
+      {
+        $project: {
+          _id: 0,
+          customerId: "$_id",
+          customerName: 1,
+          totalCalls: 1,
+          solvedCalls: 1,
+          pendingCalls: { $subtract: ["$totalCalls", "$solvedCalls"] },
+          todaysCalls: 1,
+          totalDurationSeconds: 1,
+          mobileNumbers: {
+            $slice: [
+              { $filter: { input: "$mobileNumbers", as: "number", cond: { $ne: ["$$number", null] } } },
+              3
+            ]
+          },
+          serialNumbers: {
+            $filter: { input: "$serialNumbers", as: "serial", cond: { $ne: ["$$serial", null] } }
+          },
+          branchNames: {
+            $reduce: {
+              input: "$branchGroups",
+              initialValue: [],
+              in: { $setUnion: ["$$value", { $ifNull: ["$$this", []] }] }
+            }
+          }
+        }
+      }
+    ]).allowDiskUse(true)
+
+    const hasMore = rows.length > limit
+    return res.status(200).json({
+      message: "customer summaries found",
+      data: hasMore ? rows.slice(0, limit) : rows,
+      pagination: { page, limit, hasMore }
+    })
+  } catch (error) {
+    console.log("summary customer calls error:", error)
+    return res.status(500).json({ message: "Internal server error" })
+  }
+}
+
+export const GetSummaryCustomerCallDetails = async (req, res) => {
+  try {
+    const { customerId } = req.params
+    const { startDate, endDate, branchName } = req.query
+    if (!mongoose.isValidObjectId(customerId)) {
+      return res.status(400).json({ message: "A valid customer id is required" })
+    }
+
+    const start = new Date(startDate)
+    const end = new Date(endDate)
+    start.setHours(0, 0, 0, 0)
+    end.setHours(23, 59, 59, 999)
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+      return res.status(400).json({ message: "A valid start and end date are required" })
+    }
+
+    const [customer] = await CallRegistration.aggregate([
+      { $match: { customerid: new mongoose.Types.ObjectId(customerId) } },
+      { $unwind: "$callregistration" },
+      {
+        $match: {
+          "callregistration.timedata.startTime": { $gte: start, $lte: end },
+          ...(branchName ? { "callregistration.branchName": branchName } : {})
+        }
+      },
+      {
+        $lookup: {
+          from: "products",
+          localField: "callregistration.product",
+          foreignField: "_id",
+          as: "productdetails"
+        }
+      },
+      {
+        $set: {
+          "callregistration.productdetails": {
+            productName: { $arrayElemAt: ["$productdetails.productName", 0] }
+          }
+        }
+      },
+      {
+        $group: {
+          _id: "$customerid",
+          customerName: { $first: "$customerName" },
+          callregistration: { $push: "$callregistration" }
+        }
+      }
+    ]).allowDiskUse(true)
+
+    return res.status(200).json({ data: customer || null })
+  } catch (error) {
+    console.log("summary customer detail error:", error)
+    return res.status(500).json({ message: "Internal server error" })
+  }
+}
+
 export const GetAllCustomer = async (req, res) => {
   try {
-    const { branchSelected } = req.query
+    const requestStarted = process.hrtime.bigint()
+    const { branchSelected, compact, search, limited, customerId } = req.query
 
 
 
@@ -2478,7 +2658,23 @@ export const GetAllCustomer = async (req, res) => {
     // Do the branch filter in MongoDB. Previously this endpoint loaded every
     // customer and every branch's product/license history before filtering it
     // in Node, making the lead form slower as the dataset grew.
-    const customers = await Customer.aggregate([
+    const queryStarted = process.hrtime.bigint()
+    const searchText = String(search || "").trim().slice(0, 100)
+    const searchPattern = searchText
+      ? new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+      : null
+    const searchConditions = searchPattern ? [
+      { customerName: searchPattern },
+      { mobile: searchPattern },
+      { "selected.productName": searchPattern },
+      { "selected.licenseNumbers.licenseNumber": searchPattern },
+      { "selected.taggeddata.licenseNumber": searchPattern }
+    ] : []
+    if (searchPattern && /^\d+$/.test(searchText) && Number.isSafeInteger(Number(searchText))) {
+      searchConditions.push({ "selected.licensenumber": Number(searchText) })
+      searchConditions.push({ "selected.taggeddata.licensenumber": Number(searchText) })
+    }
+    const customerPipeline = [
       {
         $match: {
           $or: [
@@ -2487,6 +2683,8 @@ export const GetAllCustomer = async (req, res) => {
           ]
         }
       },
+      ...(searchPattern ? [{ $match: { $or: searchConditions } }] : []),
+      ...(limited === "true" ? [{ $limit: 50 }] : []),
       {
         $project: {
           _id: 1,
@@ -2506,17 +2704,58 @@ export const GetAllCustomer = async (req, res) => {
           country: 1,
           state: 1,
           // The lead form only uses the current branch's history.
-          selected: {
-            $filter: {
-              input: { $ifNull: ["$selected", []] },
-              as: "selection",
-              cond: { $eq: ["$$selection.branch_id", objectIds] }
-            }
-          }
+          selected: compact === "true"
+            ? {
+                $map: {
+                  input: {
+                    $filter: {
+                      input: { $ifNull: ["$selected", []] },
+                      as: "selection",
+                      cond: { $eq: ["$$selection.branch_id", objectIds] }
+                    }
+                  },
+                  as: "selection",
+                  in: {
+                    _id: "$$selection._id",
+                    branch_id: "$$selection.branch_id",
+                    product_id: "$$selection.product_id",
+                    productName: "$$selection.productName",
+                    productorservicetype: "$$selection.productorservicetype",
+                    licensenumber: "$$selection.licensenumber",
+                    licenseNumbers: "$$selection.licenseNumbers",
+                    taggeddata: "$$selection.taggeddata"
+                  }
+                }
+              }
+            : {
+                $filter: {
+                  input: { $ifNull: ["$selected", []] },
+                  as: "selection",
+                  cond: { $eq: ["$$selection.branch_id", objectIds] }
+                }
+              }
         }
       }
+    ]
+    const selectedId = limited === "true" && mongoose.Types.ObjectId.isValid(customerId)
+      ? new mongoose.Types.ObjectId(customerId)
+      : null
+    const [matchingCustomers, selectedCustomers] = await Promise.all([
+      Customer.aggregate(customerPipeline),
+      selectedId
+        ? Customer.aggregate([
+            { $match: { _id: selectedId } },
+            customerPipeline[customerPipeline.length - 1]
+          ])
+        : Promise.resolve([])
     ])
+    const customers = [...selectedCustomers, ...matchingCustomers.filter(
+      (customer) => !selectedId || String(customer._id) !== String(selectedId)
+    )]
 
+    const queryMs = Number(process.hrtime.bigint() - queryStarted) / 1e6
+    const handlerMs = Number(process.hrtime.bigint() - requestStarted) / 1e6
+    res.set("Server-Timing", `customer-db;dur=${queryMs.toFixed(2)}, customer-handler;dur=${handlerMs.toFixed(2)}`)
     return res
       .status(200)
       .json({ message: "customers found", data: customers })
@@ -3447,6 +3686,7 @@ export const customerCallRegistration = async (req, res) => {
 
           callToUpdate.formdata.solution = calldata.formdata.solution
           callToUpdate.formdata.status = calldata.formdata.status
+          callToUpdate.formdata.googleReview = calldata.formdata.googleReview || "no"
           let existingAttendedBy = callToUpdate.formdata.attendedBy;
 
           // Convert to array if it's a string

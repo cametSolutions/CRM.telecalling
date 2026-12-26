@@ -7,10 +7,6 @@ import SkeletonTable from "../../../components/loader/SkeletonTable"
 import {
   Eye,
   Phone,
-  Mail,
-  Settings,
-  MessageSquareText,
-  User,
   Calendar,
   Clock,
   UserPlus,
@@ -42,6 +38,7 @@ const TruncatedText = ({ children, className = "" }) => (
 
 const TaskAnalysisTable = () => {
   const { label } = useParams()
+  const now = new Date()
   const [netAmount, setnetAmount] = useState(0)
   const [selectedLeadId, setselectedLeadId] = useState(null)
   const [selectedCompanyBranch, setSelectedCompanyBranch] = useState(null)
@@ -53,8 +50,8 @@ const TaskAnalysisTable = () => {
   const [selectedUserName, setselecteduserName] = useState(null)
   const [selectedCategory, setselectedCategory] = useState(null)
   const [selectedDatapopup, setselectedDataPopup] = useState({})
-const now=new Date()
   const [selectedYear, setSelectedYear] = useState(String(now.getFullYear()))
+  const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1)
   const [activeUserId, setActiveUserId] = useState(null)
   const [periodMode, setperiodMode] = useState("all")
   const [targetData, settargetData] = useState([])
@@ -67,10 +64,9 @@ const now=new Date()
   const { data: taskAnalysisLeads, loading } = UseFetch(
     loggedUser &&
       selectedCompanyBranch &&
-      `/lead/getalltaskAnalysisLeads?selectedBranch=${selectedCompanyBranch}&taskName=${encodeURIComponent(label)}`,
+      `/lead/gettaskAnalysisDetails?selectedBranch=${selectedCompanyBranch}&taskName=${encodeURIComponent(label)}`,
     { cacheTime: 60000 }
   )
-console.log(loading)
   const { data: branchProduct } = UseFetch(
     selectedCompanyBranch && `/product/getallbranchProduct?branch=${selectedCompanyBranch}`,
     { cacheTime: 60000 }
@@ -157,13 +153,12 @@ console.log(loading)
 
   useEffect(() => {
     if (taskAnalysisLeads && taskAnalysisLeads.length > 0) {
-      const a = taskAnalysisLeads.map((item) => item.leadId)
-      const filteredLeads = filterLeadsByLastTaskLabel(taskAnalysisLeads, label)
+      const filteredLeads = taskAnalysisLeads
       const groupedLeads = {}
       let grandTotal = 0 //to hold total across all
 
       filteredLeads.forEach((lead) => {
-        const assignedTo = lead?.allocatedTo?.name
+        const assignedTo = lead?.allocatedTo?.name || "Unassigned"
         const amount = lead?.netAmount || 0
         grandTotal += amount
         if (!groupedLeads[assignedTo]) {
@@ -176,28 +171,6 @@ console.log(loading)
       setTableData(groupedLeads)
     }
   }, [taskAnalysisLeads])
-  const filterLeadsByLastTaskLabel = (leads, label) => {
-    return leads.filter((lead) => {
-      const logs = lead.activityLog
-      if (!logs || logs.length === 0) return false
-
-      // 🔍 Find LAST log that HAS taskTo field
-      const lastTaskLog = logs
-        .filter(
-          (log) =>
-            log.taskTo !== undefined &&
-            log.taskTo !== null &&
-            log.taskClosed === false &&
-            log.followupClosed === false
-        ) // Only logs WITH taskTo
-        .pop() // Get the LAST one
-
-      // If no logs have taskTo, return false
-      if (!lastTaskLog) return false
-
-      return lastTaskLog.taskId?.taskName.toLowerCase() === label.toLowerCase()
-    })
-  }
   const handleMoreClick = (id, name) => {
     const Datas = targetData?.userWiseResults
     const filteredList = branchProduct
@@ -311,7 +284,7 @@ setActiveUserId(userId)
         <div className="flex flex-1 flex-col overflow-hidden ">
           <header className="bg-[#ADD8E6]">
             {loggedUser?.role?.toLowerCase() === "admin" ? (
-              <AdminHeader hide={true}/>
+              <AdminHeader hide={true} />
             ) : (
               <StaffHeader hide={true} />
             )}
@@ -393,34 +366,26 @@ setActiveUserId(userId)
               </div>
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
-            <div className="flex h-full w-full flex-col px-4 py-3">
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <div className="h-full w-full mx-auto px-4 py-3">
               {tableData && Object.keys(tableData).length > 0 ? (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  {[["All staff", Object.entries(tableData).flatMap(([staffName, leads]) =>
-                    leads.map((lead) => ({ ...lead, staffName }))
-                  )]].map(([staffName, leads]) => (
-                    <div
-                      key={staffName}
-                      className="flex min-h-0 flex-1 flex-col bg-white rounded-lg border border-gray-200 overflow-hidden"
-                    >
-                      <div className="min-h-0 flex-1 overflow-auto">
-                        <table className="w-full border-collapse whitespace-nowrap border border-gray-400 text-xs">
-                          <thead className="sticky top-0 z-30 whitespace-nowrap bg-blue-900 text-white">
+                <div className="h-full overflow-auto rounded-xl border border-slate-200 bg-white shadow-lg shadow-slate-900/10">
+                  <table className="w-full min-w-[1080px] table-fixed border-collapse text-sm">
+                    <thead className="sticky top-0 z-30 whitespace-nowrap bg-gradient-to-r from-slate-950 via-indigo-950 to-sky-900 text-white shadow-lg shadow-slate-900/30">
                             <tr>
-                              <th className="border border-r-0 border-gray-400 px-2 py-1.5">
+                              <th className="w-16 border border-r-0 border-gray-400 px-3 py-2">
                                 SNO.
                               </th>
-                              <th className="border border-r-0 border-gray-400 px-2 py-1.5">
+                              <th className="w-44 border border-r-0 border-gray-400 px-3 py-2">
                                 Name
                               </th>
-                              <th className="border border-r-0 border-l-0 border-gray-400 px-4 py-2 max-w-[200px] min-w-[200px]">
+                              <th className="w-32 border border-r-0 border-l-0 border-gray-400 px-3 py-2">
                                 Mobile
                               </th>
-                              <th className="border border-r-0 border-l-0 border-gray-400 px-4 py-2">
+                              <th className="w-32 border border-r-0 border-l-0 border-gray-400 px-3 py-2">
                                 Phone
                               </th>
-                              <th className="border border-r-0 border-l-0 border-gray-400 px-4 py-2">
+                              <th className="w-48 border border-r-0 border-l-0 border-gray-400 px-3 py-2">
                                 Email
                               </th>
                               <th className="border border-r-0 border-l-0 border-gray-400 px-4 py-2 min-w-[100px]">
@@ -437,22 +402,23 @@ setActiveUserId(userId)
                                 Net Amount
                               </th>
                             </tr>
-                          </thead>
-
-                          <tbody>
-                            {leads.map((item, index) => (
+                    </thead>
+                    <tbody>
+                      {Object.entries(tableData).map(([staffName, leads]) => (
+                        <React.Fragment key={staffName}>
+                          <tr className="bg-gradient-to-r from-violet-50 via-sky-50 to-cyan-50">
+                            <td colSpan={9} className="border-y border-sky-200 px-4 py-2">
+                              <div className="flex items-center justify-between gap-3">
+                                <h3 className="truncate text-base font-bold tracking-wide text-indigo-800">{staffName}</h3>
+                                <span className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-sm font-semibold text-white shadow-sm shadow-indigo-300">
+                                  {leads.length} Lead{leads.length !== 1 ? "s" : ""}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                          {leads.map((item, index) => (
                               <React.Fragment key={item._id}>
-                                {(!index || leads[index - 1].staffName !== item.staffName) && (
-                                  <tr className="bg-sky-50">
-                                    <td colSpan={9} className="border-y border-sky-200 px-4 py-2 text-left text-sm font-semibold text-sky-800">
-                                      <span>{item.staffName || "Unassigned"}</span>
-                                      <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-700">
-                                        {leads.filter((lead) => lead.staffName === item.staffName).length} lead{leads.filter((lead) => lead.staffName === item.staffName).length !== 1 ? "s" : ""}
-                                      </span>
-                                    </td>
-                                  </tr>
-                                )}
-                                <tr className="bg-white border border-gray-400 border-b-0 hover:bg-gray-50 transition-colors text-center ">
+                                <tr className="border border-slate-300 border-b-0 bg-white text-center transition-colors hover:bg-sky-50/70">
                                   <td className="px-4 border border-b-0 border-gray-400"></td>
                                   <td
                                     onClick={() =>
@@ -468,20 +434,20 @@ setActiveUserId(userId)
                                     <TruncatedText className="max-w-[180px] uppercase">{item?.customerName?.customerName || "—"}</TruncatedText>
                                   </td>
                                   <td className="px-4 text-black">
-                                    {item?.mobile}
+                                    <TruncatedText>{item?.mobile}</TruncatedText>
                                   </td>
                                   <td className="px-4 text-black">
-                                    {item?.phone}
+                                    <TruncatedText>{item?.phone}</TruncatedText>
                                   </td>
                                   <td className="px-4 text-black">
-                                    {item?.email}
+                                    <TruncatedText>{item?.email}</TruncatedText>
                                   </td>
                                   <td className="px-4 text-black">
-                                    {item?.leadId}
+                                    <TruncatedText>{item?.leadId}</TruncatedText>
                                   </td>
-                                  <td className="border border-b-0 border-gray-400 px-4"></td>
+                                  <td className="border border-b-0 border-slate-300 px-4"></td>
 
-                                  <td className="border border-b-0 border-gray-400 px-1 text-yellow-500 font-semibold text-md">
+                                  <td className="border border-b-0 border-slate-300 px-1 text-sm font-semibold text-amber-600">
                                     <button
                                       onClick={() =>
                                         loggedUser.role === "Admin"
@@ -504,15 +470,15 @@ setActiveUserId(userId)
                                               }
                                             )
                                       }
-                                      className="hover:text-blue-500 cursor-pointer transition-colors"
+                                      className="rounded-md px-2 py-0.5 transition-colors hover:bg-amber-50 hover:text-amber-700"
                                     >
                                       View
                                     </button>
                                   </td>
-                                  <td className="border border-b-0 border-gray-400 px-4"></td>
+                                  <td className="border border-b-0 border-slate-300 px-4"></td>
                                 </tr>
 
-                                <tr className="font-semibold bg-gray-200 text-center">
+                                <tr className="bg-slate-100 text-center text-slate-700">
                                   <td className="px-4 border border-b-0 border-t-0 border-gray-400 text-black">
                                     {index + 1}
                                   </td>
@@ -521,16 +487,16 @@ setActiveUserId(userId)
                                   <td className="px-4 text-black">
                                     Remaining Days
                                   </td>
-                                  <td className="px-4 text-black">
+                                  <td className="px-4 font-semibold text-slate-800">
                                     Last Comment
                                   </td>
 
                                   <td className="px-4 font-medium"></td>
 
-                                  <td className="border border-t-0 border-b-0 border-gray-400 px-4">
+                                  <td className="border border-t-0 border-b-0 border-slate-300 px-4 font-bold text-slate-900">
                                     {item?.balanceAmount}
                                   </td>
-                                  <td className="border border-t-0 border-b-0 border-gray-400 px-4 text-blue-400 hover:text-blue-500 hover:cursor-pointer">
+                                  <td className="border border-t-0 border-b-0 border-slate-300 px-4 text-sky-600 hover:cursor-pointer hover:text-sky-800">
                                     <button
                                       onClick={() => {
                                         setselectedData(item?.activityLog || [])
@@ -542,12 +508,12 @@ setActiveUserId(userId)
                                       Event Log
                                     </button>
                                   </td>
-                                  <td className="border border-t-0 border-b-0 border-gray-400 px-4 text-black">
+                                  <td className="border border-t-0 border-b-0 border-slate-300 px-4 font-semibold text-slate-900">
                                     ₹{item.netAmount?.toLocaleString()}
                                   </td>
                                 </tr>
 
-                                <tr className="bg-white text-center">
+                                <tr className="bg-slate-50/70 text-center">
                                   <td className="border border-t-0 border-r-0 border-b-0 border-gray-400 px-4 py-0.5"></td>
                                   <td className="border border-t-0 border-r-0 border-b-0 border-gray-400 px-4 py-0.5 text-black">
                                     {new Date(item.leadDate).toLocaleDateString(
@@ -563,9 +529,9 @@ setActiveUserId(userId)
                                     {getRemainingDays(item.dueDate)} days left
                                   </td>
                                   <td className="max-w-[360px] whitespace-normal break-words border border-t-0 border-r-0 border-l-0 border-b-0 border-gray-400 px-2 py-1 text-black">
-                                    {item?.activityLog[
+                                    <TruncatedText className="whitespace-normal break-words">{item?.activityLog[
                                       item?.activityLog?.length - 1
-                                    ]?.remarks || "No comments"}
+                                    ]?.remarks || "No comments"}</TruncatedText>
                                   </td>
                                   <td className="border border-t-0 border-r-0 border-l-0 border-b-0 border-gray-400 px-4 py-0.5 text-black"></td>
                                   <td className="border border-t-0 border-b-0 border-gray-400 px-4 py-0.5"></td>
@@ -574,12 +540,11 @@ setActiveUserId(userId)
                                   <td className="border border-t-0 border-b-0 border-gray-400 px-4 py-0.5"></td>
                                 </tr>
                               </React.Fragment>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  ))}
+                          ))}
+                        </React.Fragment>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               ) : (
                 <div className="bg-white rounded-lg shadow-sm border p-12 text-center">
@@ -805,7 +770,7 @@ setActiveUserId(userId)
             setOpenModal(false)
  setActiveUserId(null)
           }}
-          selectedMonth={periodMode}
+          selectedMonth={selectedMonth}
           selectedYear={selectedYear}
           summary={{
             target: selectedDatapopup?.target,

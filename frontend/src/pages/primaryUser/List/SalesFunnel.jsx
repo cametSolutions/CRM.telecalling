@@ -78,13 +78,15 @@ const now=new Date()
     funnelStartDate &&
       funnelEndDate &&
       reduxselectedBranch &&
-      `/lead/getsalesfunnels?startDate=${funnelStartDate}&endDate=${funnelEndDate}&selectedBranch=${reduxselectedBranch}&ownLead=false`
+      `/lead/getsalesfunnels?startDate=${funnelStartDate}&endDate=${funnelEndDate}&selectedBranch=${reduxselectedBranch}&ownLead=false`,
+    { cacheTime: 120000 }
   )
   const { data: followupSummary } = UseFetch(
     funnelStartDate &&
       funnelEndDate &&
       reduxselectedBranch &&
-      `/lead/getfollowupsummaryReport?branchId=${reduxselectedBranch}&startDate=${funnelStartDate}&endDate=${funnelEndDate}`
+      `/lead/getfollowupsummaryReport?branchId=${reduxselectedBranch}&startDate=${funnelStartDate}&endDate=${funnelEndDate}`,
+    { cacheTime: 120000 }
   )
  useEffect(() => {
     if (selectedCategory) {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useDeferredValue, useMemo } from "react"
 import { Pencil } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
 
@@ -7,7 +7,7 @@ import Breadcrumb from "../../../components/common/Breadcrumb"
 import { formatDate } from "../../../utils/dateUtils"
 import MyDatePicker from "../../../components/common/MyDatePicker"
 import { FaSpinner } from "react-icons/fa"
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { LeadhistoryModal } from "../../../components/primaryUser/LeadhistoryModal"
 import NoDataAvailable from "../../../components/NodataAvailable"
 import { CollectionupdateModal } from "../../../components/primaryUser/CollectionupdateModal"
@@ -43,8 +43,12 @@ import api from "../../../api/api"
 import SkeletonTable from "../../../components/loader/SkeletonTable"
 import { StaticSidebar } from "../../../components/primaryUser/StaticSidebar"
 import { toast } from "react-toastify"
-import UseFetch from "../../../hooks/useFetch"
-import React from "react"
+const EMPTY_LOCATION_STATE = Object.freeze({})
+const REFERENCE_QUERY_OPTIONS = {
+  staleTime: 5 * 60 * 1000,
+  gcTime: 30 * 60 * 1000,
+  refetchOnWindowFocus: false
+}
 
 const to24HourTime = (hour, minute, period) => {
   if (!hour) return ""
@@ -72,7 +76,7 @@ const LeadFollowUp = () => {
   const reduxselectedBranch = useSelector(
     (branch) => branch.companyBranch.selectedBranch
   )
-  const safeState = location?.state || {}
+  const safeState = location?.state || EMPTY_LOCATION_STATE
   const nav = [
     { label: "Lead", path: "" },
     { label: "Lead follow-up", path: "" }
@@ -105,6 +109,7 @@ const LeadFollowUp = () => {
 
   const [expandedRows, setExpandedRows] = useState(new Set())
   const [selectedData, setselectedData] = useState(null)
+  const [selectedLeadDetailsLoading, setSelectedLeadDetailsLoading] = useState(false)
 
   const [collectionData, setcollectionData] = useState({})
   console.log(collectionData)
@@ -142,7 +147,6 @@ const LeadFollowUp = () => {
   console.log(pending)
   const [allocatedLeads, setAllocatedLeads] = useState([])
   const [loader, setLoader] = useState(false)
-  const [productwiseloader, setproductwiseloader] = useState(false)
   const [allocationOptions, setAllocationOptions] = useState([])
   const [selectedCompanyBranch, setselectedCompanyBranch] = useState("")
   console.log(selectedCompanyBranch)
@@ -184,12 +188,17 @@ const LeadFollowUp = () => {
   const [followupDateLoader, setfollowupDateLoader] = useState(false)
   const [input, setInput] = useState("")
   const [followupSearch, setFollowupSearch] = useState("")
+  const [currentPage, setCurrentPage] = useState(1)
   const [showFullRemarks, setShowFullRemarks] = useState("")
   const [errors, setErrors] = useState({})
   const [demosubmitError, setDemofollowersubmitError] = useState({})
   const [showModal, setShowModal] = useState(false)
   const [taggedLicenseNumber, setTaggedLicenseNumber] = useState("")
   const [showAddPrimaryProduct, setShowAddPrimaryProduct] = useState(false)
+  const [showProductDetailsModal, setShowProductDetailsModal] = useState(false)
+  const [editingCustomerProductIndex, setEditingCustomerProductIndex] = useState(null)
+  const [pendingCustomerProducts, setPendingCustomerProducts] = useState(null)
+  const [customerProductErrors, setCustomerProductErrors] = useState([])
   const [addProductType, setAddProductType] = useState("Primaryproduct")
   const [addingPrimaryProduct, setAddingPrimaryProduct] = useState(false)
   const [primaryProductLicenseValidation, setPrimaryProductLicenseValidation] = useState({
@@ -212,8 +221,7 @@ const LeadFollowUp = () => {
   const [rndAllocation, setRndAllocation] = useState({
     projectManager: "",
     subject: "",
-    completionDate: "",
-    completionTime: ""
+    deliveryDate: ""
   })
 
   const [debouncedValue, setDebouncedValue] = useState("")
@@ -222,6 +230,7 @@ const LeadFollowUp = () => {
   const [showFullEmail, setShowFullEmail] = useState(false)
   const [selectedLead, setselectedLead] = useState([])
   const dropdownRef = useRef(null)
+  const statusDropdownRef = useRef(null)
   const [taskList, settaskList] = useState([])
   const [tableData, setTableData] = useState([])
 
@@ -246,19 +255,6 @@ const LeadFollowUp = () => {
   // tagging. Older records without this new field remain normal customers.
   const isPartnerCustomer = selectedData?.customerName?.isPartner === true
 console.log(selectedData)
-  const eligibleLicenses = Array.from(
-    new Set(
-      (selectedData?.customerName?.selected || [])
-        .filter((item) =>
-          String(item?.productorservicetype || "").toLowerCase() ===
-          "primaryproduct"
-        )
-        .map((item) => String(item?.licensenumber || "").trim())
-        .filter(Boolean)
-    )
-  )
- 
-
   const [demoData, setDemodata] = useState({
     demoallocatedTo: "",
     demoallocatedDate: "",
@@ -268,20 +264,54 @@ console.log(selectedData)
     demoassignedDate: ""
   })
   console.log(demoData)
-  const { data: tasks } = UseFetch(`/lead/getallTask?removefollowup=true`)
-  console.log(tasks)
-  const { data: partners } = UseFetch("/customer/getallpartners")
-  const { data: branches } = UseFetch("/branch/getBranch")
-  const { data } = UseFetch("/auth/getallUsers")
-  const { data: branchProduct } = UseFetch(
-    selectedCompanyBranch &&
-      `/product/getallbranchProduct?branch=${selectedCompanyBranch}`
-  )
+  // These reference lists are reused across the CRM. Keeping them in the
+  // React Query cache avoids re-downloading the same data whenever this page
+  // is opened from a dashboard or another lead screen.
+  const { data: tasks } = useQuery({
+    queryKey: ["lead-tasks", "without-followup"],
+    queryFn: async () => (await api.get("/lead/getallTask?removefollowup=true")).data?.data,
+    ...REFERENCE_QUERY_OPTIONS
+  })
+  const { data: partners } = useQuery({
+    queryKey: ["partners"],
+    queryFn: async () => (await api.get("/customer/getallpartners")).data?.data,
+    ...REFERENCE_QUERY_OPTIONS
+  })
+  const { data: branches } = useQuery({
+    queryKey: ["branches"],
+    queryFn: async () => (await api.get("/branch/getBranch")).data?.data,
+    ...REFERENCE_QUERY_OPTIONS
+  })
+  const { data: usersData } = useQuery({
+    queryKey: ["users"],
+    queryFn: async () => (await api.get("/auth/getallUsers")).data?.data,
+    ...REFERENCE_QUERY_OPTIONS
+  })
+  const { data: branchProduct } = useQuery({
+    queryKey: ["branch-products", selectedCompanyBranch],
+    queryFn: async () =>
+      (await api.get(`/product/getallbranchProduct?branch=${selectedCompanyBranch}`)).data?.data,
+    enabled: Boolean(selectedCompanyBranch),
+    ...REFERENCE_QUERY_OPTIONS
+  })
   const branchProducts = Array.isArray(branchProduct?.data)
     ? branchProduct.data
     : Array.isArray(branchProduct)
       ? branchProduct
       : []
+  const getCustomerProductType = (item) => {
+    const productId = item?.product_id?._id || item?.product_id
+    const product = typeof item?.product_id === "object" && item.product_id?.productorservicetype
+      ? item.product_id
+      : branchProducts.find((entry) => String(entry?._id) === String(productId))
+    return String(product?.productorservicetype || "").trim().toLowerCase()
+  }
+  const eligibleLicenses = Array.from(new Set(
+    (pendingCustomerProducts ?? selectedData?.customerName?.selected ?? [])
+      .filter((item) => getCustomerProductType(item) === "primaryproduct")
+      .map((item) => String(item?.licensenumber || "").trim())
+      .filter(Boolean)
+  ))
   const primaryProductOptions = branchProducts.filter(
     (product) =>
       String(product?.productorservicetype || "").toLowerCase() ===
@@ -289,17 +319,21 @@ console.log(selectedData)
   )
   const additionalProductOptions = branchProducts.filter(
     (product) =>
-      String(product?.productorservicetype || "").toLowerCase() ===
-      "additionalservice" && product?.status !== "Inactive"
+      ["additionalservice", "enhancedservice"].includes(
+        String(product?.productorservicetype || "").toLowerCase()
+      ) && product?.status !== "Inactive"
   )
   const customerProductRows = Array.isArray(selectedData?.customerName?.selected)
     ? selectedData.customerName.selected
     : []
-  const customerPrimaryProducts = customerProductRows.filter(
-    (item) => String(item?.productorservicetype || "").toLowerCase() === "primaryproduct"
+  const displayedCustomerProducts = pendingCustomerProducts ?? customerProductRows
+  const customerPrimaryProducts = displayedCustomerProducts.filter(
+    (item) => getCustomerProductType(item) === "primaryproduct"
   )
-  const customerAdditionalServices = customerProductRows.filter(
-    (item) => String(item?.productorservicetype || "").toLowerCase() === "additionalservice"
+  const customerAdditionalServices = displayedCustomerProducts.filter(
+    (item) => ["additionalservice", "enhancedservice"].includes(
+      getCustomerProductType(item)
+    )
   )
   const softwareTrades = [
     "Agriculture",
@@ -310,20 +344,19 @@ console.log(selectedData)
     "Wholesale Trading",
     "Others"
   ]
-  const selectedProductId =
-    selectedLeadProduct?.productorServiceId?._id ||
-    selectedLeadProduct?.productorServiceId ||
-    ""
   useEffect(() => {
     const licenseNumber = String(primaryProductForm.licenseNumber || "").trim()
 
-    if (!showAddPrimaryProduct || addProductType !== "Primaryproduct" || !licenseNumber) {
+    if (!showProductDetailsModal || addProductType !== "Primaryproduct" || !licenseNumber) {
       setPrimaryProductLicenseValidation({ checking: false, duplicate: false, message: "" })
       return undefined
     }
 
-    const alreadyAddedForCustomer = (selectedData?.customerName?.selected || []).some(
-      (item) => String(item?.licensenumber || "").trim() === licenseNumber
+    const productRowsForValidation = pendingCustomerProducts ?? selectedData?.customerName?.selected ?? []
+    const alreadyAddedForCustomer = productRowsForValidation.some(
+      (item, index) =>
+        index !== editingCustomerProductIndex &&
+        getCustomerProductType(item) === "primaryproduct" && String(item?.licensenumber || "").trim() === licenseNumber
     )
     if (alreadyAddedForCustomer) {
       setPrimaryProductLicenseValidation({
@@ -335,30 +368,20 @@ console.log(selectedData)
     }
 
     let active = true
-    setPrimaryProductLicenseValidation({ checking: true, duplicate: false, message: "" })
+    setPrimaryProductLicenseValidation({ checking: true, duplicate: false, message: "Checking license..." })
     const timer = setTimeout(async () => {
       try {
-        const { data } = await api.get(
-          `/customer/checkLicense?licenseNumber=${encodeURIComponent(licenseNumber)}`
-        )
+        const { data } = await api.get(`/customer/checkLicense?licenseNumber=${encodeURIComponent(licenseNumber)}`)
         if (!active) return
-
         setPrimaryProductLicenseValidation(
-          data?.exists
+          data?.exists && editingCustomerProductIndex === null
             ? { checking: false, duplicate: true, message: `License ${licenseNumber} already exists` }
             : { checking: false, duplicate: false, message: "License available" }
         )
       } catch {
-        if (active) {
-          setPrimaryProductLicenseValidation({
-            checking: false,
-            duplicate: true,
-            message: "Unable to validate license number"
-          })
-        }
+        if (active) setPrimaryProductLicenseValidation({ checking: false, duplicate: true, message: "Unable to validate license number" })
       }
-    }, 700)
-
+    }, 500)
     return () => {
       active = false
       clearTimeout(timer)
@@ -366,23 +389,14 @@ console.log(selectedData)
   }, [
     primaryProductForm.licenseNumber,
     selectedData?.customerName?.selected,
-    showAddPrimaryProduct,
-    addProductType
+    pendingCustomerProducts,
+    showProductDetailsModal,
+    addProductType,
+    editingCustomerProductIndex
   ])
-  const selectedProductDetails =
-    (selectedLeadProduct?.productorServiceId &&
-    typeof selectedLeadProduct.productorServiceId === "object"
-      ? selectedLeadProduct.productorServiceId
-      : branchProducts.find(
-          (product) => String(product?._id) === String(selectedProductId)
-        )) || {}
-  const firstStage = selectedProductDetails?.firstStage
-  const hasFirstStage = Boolean(firstStage)
-  const isCodingAndQcFirstStage =
-    String(firstStage?._id || firstStage || "") ===
-      "689c23493e94902039b97743" ||
-    /coding\s*(?:&|and)\s*qc/i.test(firstStage?.taskName || "")
-  const projectManagerOptions = (data?.allusers || [])
+  const projectManagerOptions = (
+    usersData?.allusers || usersData?.data?.allusers || []
+  )
     .filter((staff) => staff?.isVerified === true)
     .map((staff) => ({ value: staff._id, label: staff.name }))
   const { data: productwiseResponse, isLoading: productloader } = useQuery({
@@ -1127,7 +1141,6 @@ console.log(selectedData)
       // keep full loggedUser object, just compare ids
       setOwnFollowUp(staffIdFromState === loggedUser._id)
       console.log(staffIdFromState === loggedUser._id)
-      setproductwiseloader(true)
       try {
         const res = await api.get(
           `/lead/getallLeadFollowUpforselectedProduct?branchSelected=${selectedbranch}` +
@@ -1420,7 +1433,6 @@ console.log(selectedData)
         }
 
         console.log("hh")
-        setproductwiseloader(false)
         // console.log(pending)
         // console.log(ownFollowUp)
         // console.log(res.data.followupLeads.length)
@@ -1535,6 +1547,27 @@ console.log(selectedData)
 
   const finalPending = pending !== undefined ? pending : safeState?.pending
 
+  // A new follow-up scope must always start on its first page. This prevents
+  // a previous page number from producing an empty result after a branch,
+  // status, or date-range change.
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [
+    reduxselectedBranch,
+    safeState?.staffId,
+    finalPending,
+    dates.startDate,
+    dates.endDate,
+    safeState?.header,
+    safeState?.from,
+    safeState?.viewMode,
+    safeState?.ownlead,
+    safeState?.istotal,
+    safeState?.staffRole,
+    loggedUser?.role,
+    ownFollowUp
+  ])
+
   // const followupUrl =
   //   shouldFetch
   //     ? `/lead/getallLeadFollowUp?branchSelected=${selectedCompanyBranch}` +
@@ -1560,7 +1593,9 @@ console.log(selectedData)
       `&endDate=${safeState?.viewMode || pending === false ? dates.endDate : null}` +
       `${safeState?.header ? `&header=${safeState.header}` : ""}` +
       `${safeState?.from ? `&from=${safeState.from}` : ""}` +
-      `${safeState?.from === "salesFunnel" ? `&ownLead=${safeState?.ownlead === true}` : ""}`
+      `${safeState?.from === "salesFunnel" ? `&ownLead=${safeState?.ownlead === true}` : ""}` +
+      `${safeState?.staffId ? "" : `&ownFollowup=${ownFollowUp === true}`}` +
+      `&page=${currentPage}&limit=50`
     : null
   console.log(dates)
   console.log(safeState)
@@ -1590,7 +1625,9 @@ console.log(selectedData)
       safeState?.ownlead === true,
       safeState?.istotal === true,
       safeState?.staffRole || "",
-      loggedUser?.role || ""
+      loggedUser?.role || "",
+      ownFollowUp,
+      currentPage
     ],
     queryFn: async () => {
       const res = await api.get(followupUrl)
@@ -1600,6 +1637,7 @@ console.log(selectedData)
     enabled: isQueryReady,
     staleTime: 30 * 1000, // 30 seconds
     gcTime: 5 * 60 * 1000, // keep cache 05 minutes
+    placeholderData: keepPreviousData,
 
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -1607,18 +1645,18 @@ console.log(selectedData)
   })
   const showInitialSkeleton =
     !isQueryReady || isPending || (isFetching && !loggedusersallocatedleads)
+  const pagination = loggedusersallocatedleads?.pagination
   console.log(showInitialSkeleton)
-  console.log(loggedusersallocatedleads)
   // console.log(url)
   console.log(loggedusersallocatedleads?.followupLeads?.length)
 
   // Initial loggedUser + branches from dashboard
   useEffect(() => {
-    if (!safeState.branchId || !branches || !data) return
+    if (!safeState.branchId || !branches || !usersData) return
     console.log(safeState.branchId)
     console.log(safeState)
     console.log("Hhh")
-    const { allusers = [], allAdmins = [] } = data
+    const { allusers = [], allAdmins = [] } = usersData
     const mergeduser = [...allusers, ...allAdmins]
     if (safeState.staffId) {
       const filtereduser = mergeduser.find(
@@ -1645,7 +1683,7 @@ console.log(selectedData)
       startDate: safeState?.filterRange?.startDate,
       endDate: safeState?.filterRange?.endDate
     })
-  }, [branches, data, safeState.branchId, safeState.staffId])
+  }, [branches, usersData, safeState.branchId, safeState.staffId])
   useEffect(() => {
     const userData = localStorage.getItem("user")
     if (!userData) return
@@ -1726,9 +1764,9 @@ console.log(selectedData)
 
   // partners + allocation options
   useEffect(() => {
-    if (data && selectedCompanyBranch && partners && partners.length > 0) {
+    if (usersData && selectedCompanyBranch && partners && partners.length > 0) {
       setPartner(partners)
-      const { allusers = [], allAdmins = [] } = data
+      const { allusers = [], allAdmins = [] } = usersData
       // const filteredSelectedBranchStaffs = allusers.filter((user) =>
 
       //   user.selected?.some((sel) => sel.branch_id === selectedCompanyBranch)
@@ -1748,20 +1786,40 @@ console.log(selectedData)
         }))
       )
     }
-  }, [data, selectedCompanyBranch, partners])
+  }, [usersData, selectedCompanyBranch, partners])
 
-  // close filter dropdown on outside click
+  // Close open controls when the user clicks/taps elsewhere or presses Escape.
   useEffect(() => {
-    const handleClickOutside = (event) => {
+    const closeOpenControls = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setfilterOpen(false)
       }
+
+      if (
+        statusDropdownRef.current &&
+        !statusDropdownRef.current.contains(event.target)
+      ) {
+        setIsdropdownOpen(false)
+      }
     }
-    document.addEventListener("mousedown", handleClickOutside)
+
+    const handleEscape = (event) => {
+      if (event.key === "Escape") {
+        setfilterOpen(false)
+        setIsdropdownOpen(false)
+      }
+    }
+
+    document.addEventListener("pointerdown", closeOpenControls)
+    document.addEventListener("keydown", handleEscape)
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside)
+      document.removeEventListener("pointerdown", closeOpenControls)
+      document.removeEventListener("keydown", handleEscape)
     }
   }, [])
+  useEffect(() => {
+    if (!showfollowupModal) setIsdropdownOpen(false)
+  }, [showfollowupModal])
   // debounced search
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -2594,19 +2652,37 @@ console.log(selectedData)
     }
   }
   // MODIFIED: Fetch updated lead data after collection update
-  const fetchUpdatedLeadData = async (leadDocId) => {
+  const fetchUpdatedLeadData = async (leadDocId, { prefillLicense = false } = {}) => {
+    setSelectedLeadDetailsLoading(true)
     try {
       const response = await api.get(`/lead/getSelectedLead?leadId=${encodeURIComponent(leadDocId)}`)
       if (response.status === 200) {
         const updatedLead = response.data?.data?.[0]
         if (updatedLead) {
           setselectedData(updatedLead)
+          if (prefillLicense) {
+            const eligible = new Set((updatedLead.customerName?.selected || [])
+              .filter((item) => String(item?.product_id?.productorservicetype || "").trim().toLowerCase() === "primaryproduct")
+              .map((item) => String(item?.licensenumber || "").trim())
+              .filter(Boolean))
+            const previousTag = [...(updatedLead.activityLog || [])].reverse()
+              .map((log) => String(log?.taggedLicenseNumber || "").trim())
+              .find((license) => eligible.has(license))
+            const leadLicenses = new Set((updatedLead.leadFor || [])
+              .filter((item) => ["additionalservice", "enhancedservice", "enhancedproduct"].includes(String(item?.productorservicetype || "").trim().toLowerCase()))
+              .flatMap((item) => [item?.licenseNumber, ...(item?.licenseNumbers || []).map((license) => license?.licenseNumber), ...(item?.taggeddata || []).map((tag) => tag?.licensenumber ?? tag?.licenseNumber)])
+              .map((license) => String(license || "").trim())
+              .filter((license) => eligible.has(license)))
+            setTaggedLicenseNumber(previousTag || (leadLicenses.size === 1 ? [...leadLicenses][0] : ""))
+          }
           return updatedLead
         }
       }
     } catch (error) {
       console.error("Error fetching updated lead data:", error)
       toast.error("Failed to refresh lead data")
+    } finally {
+      setSelectedLeadDetailsLoading(false)
     }
   }
   console.log(formData)
@@ -2723,18 +2799,15 @@ console.log(selectedData)
       ) {
         newErrors.taggedLicenseNumber = "Tagged license number is required"
       }
-      if (formData.followupType === "closed" && isCodingAndQcFirstStage) {
+      if (formData.followupType === "closed") {
         if (!rndAllocation.projectManager) {
           newErrors.projectManager = "Project manager is required"
         }
         if (!rndAllocation.subject.trim()) {
           newErrors.subject = "Subject is required"
         }
-        if (!rndAllocation.completionDate) {
-          newErrors.completionDate = "Completion date is required"
-        }
-        if (!rndAllocation.completionTime) {
-          newErrors.completionTime = "Completion time is required"
+        if (!rndAllocation.deliveryDate) {
+          newErrors.deliveryDate = "Delivery date is required"
         }
       }
       console.log(newErrors)
@@ -2754,7 +2827,7 @@ console.log(selectedData)
           formData: {
             ...formData,
             taggedLicenseNumber,
-            rndAllocation: isCodingAndQcFirstStage ? rndAllocation : null
+            rndAllocation: formData.followupType === "closed" ? rndAllocation : null
           },
           collectionupdatedata
         }
@@ -2781,8 +2854,7 @@ console.log(selectedData)
         setRndAllocation({
           projectManager: "",
           subject: "",
-          completionDate: "",
-          completionTime: ""
+          deliveryDate: ""
         })
 
         // Reset payment session flag
@@ -2821,7 +2893,6 @@ console.log(selectedData)
   }
 
   const handleFollowUp = (Item) => {
-    console.log(Item)
 
     setshowFollowupModal(true)
     setErrors({})
@@ -2848,8 +2919,7 @@ console.log(selectedData)
     setRndAllocation({
       projectManager: "",
       subject: "",
-      completionDate: "",
-      completionTime: ""
+      deliveryDate: ""
     })
     setFormData((prev) => ({
       ...prev,
@@ -2860,7 +2930,10 @@ console.log(selectedData)
       followUpDate: new Date().toISOString().split("T")[0]
     }))
 
-    setselectedData(Item)
+    // The paginated table intentionally excludes payment history. Fetch the
+    // complete lead only for the follow-up modal, where payment data is used.
+    setselectedData(null)
+    void fetchUpdatedLeadData(Item._id, { prefillLicense: true })
 
     // Reset payment session flag when opening new follow-up
     setPaymentUpdatedInSession(false)
@@ -2939,8 +3012,7 @@ console.log("hhh")
     setRndAllocation({
       projectManager: "",
       subject: "",
-      completionDate: "",
-      completionTime: ""
+      deliveryDate: ""
     })
   }
 
@@ -2961,6 +3033,33 @@ console.log("hhh")
     })
   }
 
+  const openProductDetails = (type, item = null, index = null) => {
+    selectAddProductType(type)
+    const tag = item?.taggeddata?.[0] || {}
+    if (item) {
+      setPrimaryProductForm({
+        productId: String(item?.product_id?._id || item?.product_id || item?.productId || ""),
+        shortName: item?.shortName || item?.productName || "",
+        licenseNumber: item?.licensenumber || "",
+        softwareTrade: item?.softwareTrade || "",
+        applicationDate: item?.applicationDate ? String(item.applicationDate).slice(0, 10) : new Date().toISOString().split("T")[0],
+        productAmount: item?.productAmount ?? "",
+        status: item?.isActive || "Running",
+        taggedLicense: tag?.licensenumber || item?.taggedLicenses?.[0] || "",
+        nextDue: tag?.nextDue ? String(tag.nextDue).slice(0, 10) : "",
+        nextDueAmount: tag?.nextDueAmount || tag?.productAmount || ""
+      })
+    }
+    setEditingCustomerProductIndex(index)
+    setShowProductDetailsModal(true)
+  }
+
+  const openCustomerProducts = () => {
+    setCustomerProductErrors([])
+    setPendingCustomerProducts([...(selectedData?.customerName?.selected || [])])
+    setShowAddPrimaryProduct(true)
+  }
+
   const handleAddPrimaryProduct = async () => {
     const customer = selectedData?.customerName
     const productOptions =
@@ -2974,6 +3073,24 @@ console.log("hhh")
     const taggedLicense = String(primaryProductForm.taggedLicense || "").trim()
     const nextDue = String(primaryProductForm.nextDue || "").trim()
     const nextDueAmount = Number(primaryProductForm.nextDueAmount || 0)
+
+    const missing = []
+    if (!primaryProductForm.productId) missing.push("Product / Service")
+    if (addProductType === "Primaryproduct") {
+      if (!licenseNumber) missing.push("License Number")
+      if (!primaryProductForm.softwareTrade) missing.push("Software Trade")
+      if (!primaryProductForm.applicationDate) missing.push("Application Date")
+    } else {
+      if (!taggedLicense) missing.push("Tag License Number")
+      if (!nextDue) missing.push("Next Due Date")
+      if (!(nextDueAmount > 0)) missing.push("Next Due Amount")
+    }
+    if (primaryProductForm.productAmount === "" || Number(primaryProductForm.productAmount) < 0) missing.push("Amount")
+    if (!primaryProductForm.status) missing.push("Status")
+    if (missing.length) {
+      toast.error(`Complete: ${missing.join(", ")}`)
+      return
+    }
 
     if (!customer?._id || !selectedProduct) {
       toast.error("Select a product or service")
@@ -3002,10 +3119,12 @@ console.log("hhh")
       return
     }
 
-    const currentRows = Array.isArray(customer.selected) ? customer.selected : []
+    const currentRows = pendingCustomerProducts ?? (Array.isArray(customer.selected) ? customer.selected : [])
     if (addProductType === "Primaryproduct" &&
       currentRows.some(
-        (item) => String(item?.licensenumber || "") === licenseNumber
+        (item, index) =>
+          index !== editingCustomerProductIndex &&
+          String(item?.licensenumber || "") === licenseNumber
       )
     ) {
       toast.error("This license number already exists for the customer")
@@ -3026,7 +3145,9 @@ console.log("hhh")
       applicationDate: isPrimaryProduct ? primaryProductForm.applicationDate : "",
       customerAddDate: new Date(),
       productAmount: Number(primaryProductForm.productAmount || 0),
-      productorservicetype: addProductType,
+      productorservicetype: isPrimaryProduct
+        ? "Primaryproduct"
+        : (selectedProduct.productorservicetype || "Additionalservice"),
       isActive: primaryProductForm.status,
       taggeddata: isPrimaryProduct
         ? []
@@ -3044,33 +3165,102 @@ console.log("hhh")
 
     try {
       setAddingPrimaryProduct(true)
-      const licenseCheck = await api.get(
-        `/customer/checkLicense?licenseNumber=${encodeURIComponent(licenseNumber)}`
+      const baseRows = editingCustomerProductIndex === null
+        ? [...currentRows, newCustomerProduct]
+        : currentRows.map((row, index) =>
+            index === editingCustomerProductIndex ? { ...row, ...newCustomerProduct } : row
+          )
+      const defaultServiceRows = isPrimaryProduct && editingCustomerProductIndex === null
+        ? (selectedProduct.defaultservices || []).map((service) => {
+            const serviceBranch = (service?.selected || []).find(
+              (item) => String(item?.branch_id) === String(branchDetails.branch_id)
+            ) || branchDetails
+            return {
+              company_id: serviceBranch.company_id,
+              companyName: serviceBranch.companyName || "",
+              branch_id: serviceBranch.branch_id,
+              branchName: serviceBranch.branchName || "",
+              product_id: service?._id,
+              productName: service?.productName || service?.shortName || "",
+              shortName: service?.shortName || "",
+              licensenumber: null,
+              softwareTrade: "",
+              applicationDate: "",
+              customerAddDate: new Date(),
+              productAmount: Number(service?.productPrice || 0),
+              productorservicetype: service?.productorservicetype || "Additionalservice",
+              isActive: primaryProductForm.status,
+              taggeddata: [],
+              taggedLicenses: [],
+              parentProductId: selectedProduct._id,
+              parentProductName: selectedProduct.productName || selectedProduct.shortName || "",
+              autoAddedFromDefaultService: true
+            }
+          })
+        : []
+      const existingServiceIds = new Set(
+        baseRows
+          .filter((item) => ["additionalservice", "enhancedservice"].includes(String(item?.productorservicetype || "").toLowerCase()))
+          .map((item) => String(item?.product_id))
       )
-      if (licenseCheck.data?.exists) {
-        toast.error("License number already exists")
-        return
-      }
-      const customerData = Object.fromEntries(
-        Object.entries(customer).filter(
-          ([key]) => !["selected", "_id", "__v"].includes(key)
-        )
-      )
-      await api.post(`/customer/customerEdit?customerid=${customer._id}`, {
-        customerData,
-        tableData: [...currentRows, newCustomerProduct]
-      })
-
-      setselectedData((previous) => ({
-        ...previous,
-        customerName: { ...customer, selected: [...currentRows, newCustomerProduct] }
-      }))
+      const nextRows = [
+        ...baseRows,
+        ...defaultServiceRows.filter((service) => !existingServiceIds.has(String(service.product_id)))
+      ]
+      setPendingCustomerProducts(nextRows)
+      setCustomerProductErrors([])
       if (isPrimaryProduct) setTaggedLicenseNumber(licenseNumber)
-      setShowAddPrimaryProduct(false)
-      toast.success(`${isPrimaryProduct ? "Primary product" : "Additional service"} added successfully`)
-      await fetchUpdatedLeadData(selectedDocId)
+      setShowProductDetailsModal(false)
+      setEditingCustomerProductIndex(null)
     } catch (error) {
       toast.error(error?.response?.data?.message || "Unable to add primary product")
+    } finally {
+      setAddingPrimaryProduct(false)
+    }
+  }
+
+  const submitCustomerProducts = async () => {
+    const customer = selectedData?.customerName
+    if (!customer?._id || !pendingCustomerProducts) {
+      setShowAddPrimaryProduct(false)
+      return
+    }
+    const incomplete = pendingCustomerProducts.map((item) => {
+      const type = getCustomerProductType(item)
+      const missing = []
+      if (!["primaryproduct", "additionalservice", "enhancedservice"].includes(type)) return null
+      if (type === "primaryproduct") {
+        if (!item.licensenumber) missing.push("License Number")
+        if (!item.softwareTrade) missing.push("Software Trade")
+        if (!item.applicationDate) missing.push("Application Date")
+      } else {
+        const tag = item.taggeddata?.[0] || {}
+        if (!tag.licensenumber) missing.push("Tag License Number")
+        if (!tag.nextDue) missing.push("Next Due Date")
+        if (!(Number(tag.nextDueAmount ?? tag.productAmount) > 0)) missing.push("Next Due Amount")
+      }
+      if (item.productAmount == null || item.productAmount === "" || Number(item.productAmount) < 0) missing.push("Amount")
+      if (!item.isActive) missing.push("Status")
+      return missing.length ? { item, missing } : null
+    }).filter(Boolean)
+    if (incomplete.length) {
+      setCustomerProductErrors(incomplete)
+      return
+    }
+    setCustomerProductErrors([])
+    try {
+      setAddingPrimaryProduct(true)
+      const customerData = Object.fromEntries(
+        Object.entries(customer).filter(([key]) => !["selected", "_id", "__v"].includes(key))
+      )
+      await api.post(`/customer/customerEdit?customerid=${customer._id}`, { customerData, tableData: pendingCustomerProducts })
+      setselectedData((previous) => ({ ...previous, customerName: { ...customer, selected: pendingCustomerProducts } }))
+      setPendingCustomerProducts(null)
+      setShowAddPrimaryProduct(false)
+      toast.success("Products submitted successfully")
+      await fetchUpdatedLeadData(selectedDocId)
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Unable to submit products")
     } finally {
       setAddingPrimaryProduct(false)
     }
@@ -3083,7 +3273,6 @@ console.log("hhh")
       .trim()
       .toUpperCase()
   const LeadRow = ({ item, index }) => {
-    console.log(item)
     if (item.leadId === "00108") {
       console.log("hhh")
       console.log(item?.taskfromFollowup)
@@ -3489,55 +3678,56 @@ console.log("hhh")
     </table>
   )
   const currentData = statusAllocated ? allocatedLeads : tableData
+  const deferredFollowupSearch = useDeferredValue(followupSearch)
+  const normalizedFollowupSearch = deferredFollowupSearch.trim().toLowerCase()
+  const visibleData = useMemo(() => {
+    if (!normalizedFollowupSearch) return currentData
 
-  const normalizedFollowupSearch = followupSearch.trim().toLowerCase()
-  const visibleData = normalizedFollowupSearch
-    ? (currentData || [])
-        .map((group) => ({
-          ...group,
-          leads: (group?.leads || []).filter((lead) => {
-            const customerName =
-              lead?.customerName?.customerName ||
-              lead?.customerName?.name ||
-              lead?.customerName ||
+    return (currentData || [])
+      .map((group) => ({
+        ...group,
+        leads: (group?.leads || []).filter((lead) => {
+          const customerName =
+            lead?.customerName?.customerName ||
+            lead?.customerName?.name ||
+            lead?.customerName ||
+            ""
+          const productNames = (lead?.leadFor || []).map(
+            (product) =>
+              product?.productorServiceName ||
+              product?.productorServiceId?.shortName ||
+              product?.productorServiceId?.productName ||
+              product?.productorServiceId?.serviceName ||
+              product?.productName ||
               ""
-            const productNames = (lead?.leadFor || []).map(
-              (product) =>
-                product?.productorServiceName ||
-                product?.productorServiceId?.shortName ||
-                product?.productorServiceId?.productName ||
-                product?.productorServiceId?.serviceName ||
-                product?.productName ||
-                ""
-            )
+          )
 
-            return [customerName, ...productNames].some((value) =>
-              String(value).toLowerCase().includes(normalizedFollowupSearch)
-            )
-          })
-        }))
-        .filter((group) => group.leads.length > 0)
-    : currentData
+          return [customerName, ...productNames].some((value) =>
+            String(value).toLowerCase().includes(normalizedFollowupSearch)
+          )
+        })
+      }))
+      .filter((group) => group.leads.length > 0)
+  }, [currentData, normalizedFollowupSearch])
 
-  const visibleLeadCount = Array.isArray(visibleData)
-    ? visibleData.reduce(
-        (count, group) => count + (Array.isArray(group?.leads) ? group.leads.length : 0),
-        0
-      )
-    : 0
+  const visibleLeadCount = useMemo(
+    () =>
+      Array.isArray(visibleData)
+        ? visibleData.reduce(
+            (count, group) =>
+              count + (Array.isArray(group?.leads) ? group.leads.length : 0),
+            0
+          )
+        : 0,
+    [visibleData]
+  )
 
-  const hasLeads = () => {
-    if (!Array.isArray(visibleData) || visibleData.length === 0) return false
-    return visibleData.some(
-      (group) => Array.isArray(group?.leads) && group.leads.length > 0
-    )
-  }
-  console.log(currentData)
+  const hasVisibleLeads = visibleLeadCount > 0
   return (
     <div className="h-full  bg-[#ADD8E6] overflow-hidden">
       <div className="flex h-full  flex-row">
         <div className="flex flex-1 flex-col overflow-hidden min-h-0">
-          {(loading || productloader || productwiseloader) && (
+          {(loading || productloader) && (
             <BarLoader
               cssOverride={{ width: "100%", height: "4px" }}
               color="#4A90E2"
@@ -3593,14 +3783,19 @@ console.log("hhh")
                       view={!!safeState.staffId || !!safeState?.viewdate}
                       compact
                       inlineOnMobile
+                      closeOnMouseLeave
                     />
                   </div>
                 )}
                 {!safeState?.staffId && (
-                  <div className="relative flex justify-end " ref={dropdownRef}>
+                  <div
+                    className="relative flex justify-end "
+                    ref={dropdownRef}
+                  >
                     <button
                       type="button"
-                      onClick={() => setfilterOpen(!filterOpen)}
+                      onClick={() => setfilterOpen((open) => !open)}
+                      aria-expanded={filterOpen}
                       className="p-1 rounded-md bg-gray-100 md:bg-white border border-gray-300 shadow-sm hover:shadow-md hover:bg-gray-50 transition"
                       title="Filter Options"
                     >
@@ -3739,7 +3934,7 @@ console.log("hhh")
             {/* <div className=" min-h-0 overflow-auto rounded-lg shadow-xl mx-2 md:mx-3 mb-3 bg-white">
               {loading ? (
                 <SkeletonTable rows={7} />
-              ) : hasLeads() ? (
+              ) : hasVisibleLeads ? (
                 renderTable(visibleData)
               ) : (
                 <NoDataAvailable
@@ -3774,7 +3969,7 @@ console.log("hhh")
                     Retry
                   </button>
                 </div>
-              ) : hasLeads() ? (
+              ) : hasVisibleLeads ? (
                 renderTable(visibleData)
               ) : (
                 <NoDataAvailable
@@ -3787,7 +3982,7 @@ console.log("hhh")
               )}
 
               {/* Background refresh overlay: old data remains visible */}
-              {isFetching && !showInitialSkeleton && hasLeads() && (
+              {isFetching && !showInitialSkeleton && hasVisibleLeads && (
                 <div className="absolute inset-0 z-20 grid place-items-center bg-white/35 backdrop-blur-[1px]">
                   <div className="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-xs font-medium text-blue-700 shadow-md">
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
@@ -3796,6 +3991,31 @@ console.log("hhh")
                 </div>
               )}
             </div>
+            {pagination?.totalPages > 1 && (
+              <div className="flex items-center justify-between gap-3 px-4 pb-3 text-xs text-slate-600 md:px-6">
+                <span>
+                  Page {pagination.currentPage} of {pagination.totalPages} · {pagination.totalRecords} leads
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((page) => Math.max(page - 1, 1))}
+                    disabled={!pagination.hasPreviousPage || isFetching}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-semibold transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((page) => page + 1)}
+                    disabled={!pagination.hasNextPage || isFetching}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-semibold transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
         {showModal && (
@@ -3874,7 +4094,10 @@ console.log("hhh")
                       <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">
                         Status
                       </label>
-                      <div className="relative">
+                      <div
+                        className="relative"
+                        ref={statusDropdownRef}
+                      >
                         {(() => {
                           const statusOptions = [
                             {
@@ -4008,8 +4231,7 @@ console.log("hhh")
                             <button
                               type="button"
                               onClick={() => {
-                                selectAddProductType("Primaryproduct")
-                                setShowAddPrimaryProduct(true)
+                                openCustomerProducts()
                               }}
                               className="h-9 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-800 hover:bg-amber-100"
                             >
@@ -4024,8 +4246,7 @@ console.log("hhh")
                             <button
                               type="button"
                               onClick={() => {
-                                selectAddProductType("Primaryproduct")
-                                setShowAddPrimaryProduct(true)
+                                openCustomerProducts()
                               }}
                               className="rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700"
                             >
@@ -4041,16 +4262,14 @@ console.log("hhh")
                       </div>
                     )}
 
-                  {formData.followupType === "closed" &&
-                    hasFirstStage &&
-                    isCodingAndQcFirstStage && (
+                  {formData.followupType === "closed" && (
                       <div className="rounded-2xl border border-blue-200 bg-blue-50/80 p-4">
                         <div className="mb-4">
                           <h3 className="text-sm font-bold text-blue-950">
-                            Allocate Coding &amp; QC Work
+                            Project Details
                           </h3>
                           <p className="mt-0.5 text-xs text-blue-700">
-                            This creates the first-stage R&amp;D task when the follow-up is submitted.
+                            Enter the project details for this follow-up.
                           </p>
                         </div>
                         <div className="grid gap-4 sm:grid-cols-2">
@@ -4083,73 +4302,18 @@ console.log("hhh")
                             {errors.subject && <p className="mt-1 text-xs text-red-600">{errors.subject}</p>}
                           </div>
                           <div>
-                            <label className="mb-1.5 block text-xs font-semibold text-gray-700">Completion Date</label>
+                            <label className="mb-1.5 block text-xs font-semibold text-gray-700">Delivery Date</label>
                             <input
                               type="date"
                               min={today}
-                              value={rndAllocation.completionDate}
+                              value={rndAllocation.deliveryDate}
                               onChange={(event) => {
-                                setRndAllocation((previous) => ({ ...previous, completionDate: event.target.value }))
-                                setErrors((previous) => ({ ...previous, completionDate: "" }))
+                                setRndAllocation((previous) => ({ ...previous, deliveryDate: event.target.value }))
+                                setErrors((previous) => ({ ...previous, deliveryDate: "" }))
                               }}
                               className="h-9 w-full rounded-xl border border-blue-200 bg-white px-3 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
                             />
-                            {errors.completionDate && <p className="mt-1 text-xs text-red-600">{errors.completionDate}</p>}
-                          </div>
-                          <div>
-                            <label className="mb-1.5 block text-xs font-semibold text-gray-700">Completion Time</label>
-                            {(() => {
-                              const time = to12HourTimeParts(rndAllocation.completionTime)
-                              const updateTime = (nextTime) => {
-                                setRndAllocation((previous) => ({
-                                  ...previous,
-                                  completionTime: to24HourTime(
-                                    nextTime.hour,
-                                    nextTime.minute,
-                                    nextTime.period
-                                  )
-                                }))
-                                setErrors((previous) => ({ ...previous, completionTime: "" }))
-                              }
-
-                              return (
-                                <div className="flex h-9 items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-2 focus-within:ring-2 focus-within:ring-blue-400">
-                                  <select
-                                    value={time.hour}
-                                    onChange={(event) => updateTime({ ...time, hour: event.target.value })}
-                                    className="h-7 min-w-0 flex-1 bg-transparent px-1 text-center text-sm text-gray-700 outline-none"
-                                    aria-label="Completion hour"
-                                  >
-                                    <option value="">HH</option>
-                                    {Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(2, "0")).map((hour) => (
-                                      <option key={hour} value={hour}>{hour}</option>
-                                    ))}
-                                  </select>
-                                  <span className="text-sm font-semibold text-slate-300">:</span>
-                                  <select
-                                    value={time.minute}
-                                    onChange={(event) => updateTime({ ...time, minute: event.target.value })}
-                                    className="h-7 min-w-0 flex-1 bg-transparent px-1 text-center text-sm text-gray-700 outline-none"
-                                    aria-label="Completion minute"
-                                  >
-                                    {Array.from({ length: 60 }, (_, index) => String(index).padStart(2, "0")).map((minute) => (
-                                      <option key={minute} value={minute}>{minute}</option>
-                                    ))}
-                                  </select>
-                                  <span className="h-5 w-px bg-slate-200" />
-                                  <select
-                                    value={time.period}
-                                    onChange={(event) => updateTime({ ...time, period: event.target.value })}
-                                    className="h-7 min-w-0 flex-1 bg-transparent px-1 text-center text-xs font-semibold text-blue-700 outline-none"
-                                    aria-label="Completion period"
-                                  >
-                                    <option value="AM">AM</option>
-                                    <option value="PM">PM</option>
-                                  </select>
-                                </div>
-                              )
-                            })()}
-                            {errors.completionTime && <p className="mt-1 text-xs text-red-600">{errors.completionTime}</p>}
+                            {errors.deliveryDate && <p className="mt-1 text-xs text-red-600">{errors.deliveryDate}</p>}
                           </div>
                         </div>
                       </div>
@@ -4315,9 +4479,10 @@ console.log("hhh")
                       "followup_closed_and_lead_closed") && (
                     <div className="rounded-2xl p-5 bg-white/80 border border-white shadow-sm">
                       <label className="flex items-start gap-3 cursor-pointer group mb-1">
-                        <input
+                          <input
                           type="checkbox"
                           checked={ishavePayment}
+                            disabled={selectedLeadDetailsLoading}
                           onChange={() => {
                             setcollectionUpdateModal(true)
                             setishavePayment(!ishavePayment)
@@ -4332,7 +4497,9 @@ console.log("hhh")
                             Collection Advance
                           </span>
                           <p className="text-xs text-gray-500 mt-0.5">
-                            Check if payment has been collected
+                            {selectedLeadDetailsLoading
+                              ? "Loading payment details..."
+                              : "Check if payment has been collected"}
                           </p>
                         </div>
                       </label>
@@ -4415,7 +4582,7 @@ console.log("hhh")
           </div>
         )}
         {showAddPrimaryProduct && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/40 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) { setPendingCustomerProducts(null); setShowAddPrimaryProduct(false) } }}>
             <div className="w-full max-w-3xl overflow-hidden rounded-2xl bg-white shadow-2xl">
               <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
                 <div>
@@ -4427,6 +4594,10 @@ console.log("hhh")
                 </button>
               </div>
               <div className="max-h-[72vh] overflow-y-auto p-3">
+                {customerProductErrors.length > 0 && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                  <p className="font-semibold">Complete the missing details before submitting. Select a product to edit it.</p>
+                  {customerProductErrors.map(({ item, missing }, index) => <p key={index} className="mt-1">{item.shortName || item.productName || "Product"}: {missing.join(", ")}</p>)}
+                </div>}
                 <div className="grid gap-3 lg:grid-cols-2">
                   {[
                     { title: "Primary Products", action: "Add Product", type: "Primaryproduct", items: customerPrimaryProducts, tone: "bg-emerald-100 border-emerald-200" },
@@ -4435,26 +4606,26 @@ console.log("hhh")
                     <section key={section.type} className="rounded-xl border border-slate-200 bg-white shadow-sm">
                       <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
                         <h4 className="text-xs font-bold text-slate-800">{section.title}</h4>
-                        <button type="button" onClick={() => selectAddProductType(section.type)} className="text-[11px] font-semibold text-blue-600 hover:underline">{section.action}</button>
+                        <button type="button" onClick={() => openProductDetails(section.type)} className="text-[11px] font-semibold text-blue-600 hover:underline">{section.action}</button>
                       </div>
                       <div className="flex min-h-[142px] flex-wrap items-start gap-3 p-3">
                         {section.items.length ? section.items.map((item, index) => {
                           const tag = item?.taggeddata?.[0]
                           const line2 = section.type === "Primaryproduct" ? item?.licensenumber : tag?.licensenumber
                           const line3 = section.type === "Primaryproduct" ? item?.applicationDate : tag?.nextDue
-                          return <div key={`${section.type}-${item?._id || item?.product_id || index}`} className={`flex h-28 w-28 shrink-0 flex-col items-center justify-center rounded-full border p-2 text-center shadow-sm ${section.tone}`}>
+                          return <button type="button" onClick={() => openProductDetails(section.type, item, displayedCustomerProducts.indexOf(item))} key={`${section.type}-${item?._id || item?.product_id || index}`} className={`flex h-28 w-28 shrink-0 flex-col items-center justify-center rounded-full border p-2 text-center shadow-sm transition hover:scale-105 focus:outline-none focus:ring-2 focus:ring-blue-500 ${section.tone}`}>
                             <span className="line-clamp-2 min-h-6 w-full break-words text-[10px] font-bold leading-3 text-slate-700">{item?.shortName || item?.productName}</span>
                             {line2 && <span className="mt-1 max-w-full truncate text-[9px] font-semibold leading-3 text-slate-600">{line2}</span>}
                             {line3 && <span className="mt-1 max-w-full whitespace-nowrap text-[9px] font-semibold leading-3 text-rose-500">{section.type === "Primaryproduct" ? "Date" : "Due"}: {new Date(line3).toLocaleDateString("en-GB")}</span>}
                             <span className="mt-1 text-[9px] font-bold leading-3 text-emerald-600">Active</span>
-                          </div>
+                          </button>
                         }) : <p className="w-full text-center text-xs text-slate-400">No {section.type === "Primaryproduct" ? "primary products" : "additional services"} added.</p>}
                       </div>
                     </section>
                   ))}
                 </div>
 
-                <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/40 p-3">
+                {false && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/40 p-3">
                   <div className="mb-3 flex gap-2 border-b border-blue-100 pb-2">
                     {[{ value: "Primaryproduct", label: "Add Primary Product" }, { value: "Additionalservice", label: "Add Additional Service" }].map((option) => (
                       <button key={option.value} type="button" onClick={() => selectAddProductType(option.value)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${addProductType === option.value ? "bg-blue-600 text-white shadow-sm" : "bg-white text-slate-600 hover:bg-blue-100"}`}>{option.label}</button>
@@ -4513,7 +4684,7 @@ console.log("hhh")
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-600">Next Due Amount</label>
-                    <input type="number" min="0.01" value={primaryProductForm.nextDueAmount} onChange={(event) => setPrimaryProductForm((previous) => ({ ...previous, nextDueAmount: event.target.value, productAmount: event.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Enter amount" />
+                    <input type="number" min="0.01" value={primaryProductForm.nextDueAmount} onChange={(event) => setPrimaryProductForm((previous) => ({ ...previous, nextDueAmount: event.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Enter amount" />
                   </div>
                 </>}
                 {addProductType === "Primaryproduct" && <div>
@@ -4544,14 +4715,47 @@ console.log("hhh")
                   </select>
                 </div>
               </div>
-                </div>
+                </div>}
               </div>
               <div className="flex justify-end gap-2 border-t border-slate-200 px-3 py-3">
                 <button type="button" onClick={() => setShowAddPrimaryProduct(false)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50">Cancel</button>
-                <button type="button" disabled={addingPrimaryProduct || primaryProductLicenseValidation.checking || primaryProductLicenseValidation.duplicate} onClick={handleAddPrimaryProduct} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
-                  {addingPrimaryProduct ? "Saving..." : "Save Details"}
-                </button>
+                <button type="button" disabled={addingPrimaryProduct} onClick={submitCustomerProducts} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60">{addingPrimaryProduct ? "Submitting..." : "Submit Products"}</button>
               </div>
+            </div>
+          </div>
+        )}
+        {showProductDetailsModal && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowProductDetailsModal(false) }}>
+            <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-800">{editingCustomerProductIndex === null ? "Add" : "Edit"} {addProductType === "Primaryproduct" ? "Primary Product" : "Additional Service"}</h3>
+                  <p className="text-[11px] text-slate-500">Enter the product details, then save them to the customer.</p>
+                </div>
+                <button type="button" aria-label="Close" onClick={() => setShowProductDetailsModal(false)}><X className="h-5 w-5 text-slate-500" /></button>
+              </div>
+              <div className="grid max-h-[70vh] grid-cols-1 gap-x-5 gap-y-4 overflow-y-auto p-5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">Product / Service</label>
+                  <SearchableSelect value={primaryProductForm.productId} onChange={(value) => {
+                    const product = (addProductType === "Primaryproduct" ? primaryProductOptions : additionalProductOptions).find((item) => String(item._id) === value)
+                    setPrimaryProductForm((previous) => ({ ...previous, productId: value, shortName: product?.shortName || "", productAmount: product?.productPrice || "" }))
+                  }} options={(addProductType === "Primaryproduct" ? primaryProductOptions : additionalProductOptions).map((product) => ({ value: String(product._id), label: product.productName || product.shortName }))} placeholder="Select product or service" compact />
+                </div>
+                {addProductType === "Primaryproduct" && <>
+                  <div><label className="mb-1 block text-xs font-medium text-slate-600">License Number</label><input inputMode="numeric" value={primaryProductForm.licenseNumber} onChange={(event) => setPrimaryProductForm((previous) => ({ ...previous, licenseNumber: event.target.value.replace(/\D/g, "") }))} className={`w-full rounded-lg border px-3 py-2 text-xs ${primaryProductLicenseValidation.duplicate ? "border-red-400" : "border-slate-200"}`} />{primaryProductLicenseValidation.message && <p className={`mt-1 text-[11px] ${primaryProductLicenseValidation.duplicate ? "text-red-600" : "text-emerald-600"}`}>{primaryProductLicenseValidation.message}</p>}</div>
+                  <div><label className="mb-1 block text-xs font-medium text-slate-600">Software Trade</label><SearchableSelect value={primaryProductForm.softwareTrade} onChange={(value) => setPrimaryProductForm((previous) => ({ ...previous, softwareTrade: value }))} options={softwareTrades.map((trade) => ({ value: trade, label: trade }))} placeholder="Select software trade" compact /></div>
+                  <div><label className="mb-1 block text-xs font-medium text-slate-600">Application Date</label><input type="date" value={primaryProductForm.applicationDate} onChange={(event) => setPrimaryProductForm((previous) => ({ ...previous, applicationDate: event.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /></div>
+                </>}
+                {addProductType === "Additionalservice" && <>
+                  <div><label className="mb-1 block text-xs font-medium text-slate-600">Tag License Number</label><SearchableSelect value={primaryProductForm.taggedLicense} onChange={(value) => setPrimaryProductForm((previous) => ({ ...previous, taggedLicense: value }))} options={eligibleLicenses.map((license) => ({ value: license, label: license }))} placeholder="Select primary license" compact /></div>
+                  <div><label className="mb-1 block text-xs font-medium text-slate-600">Next Due Date</label><input type="date" min={today} value={primaryProductForm.nextDue} onChange={(event) => setPrimaryProductForm((previous) => ({ ...previous, nextDue: event.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /></div>
+                  <div><label className="mb-1 block text-xs font-medium text-slate-600">Next Due Amount</label><input type="number" min="0.01" value={primaryProductForm.nextDueAmount} onChange={(event) => setPrimaryProductForm((previous) => ({ ...previous, nextDueAmount: event.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /></div>
+                </>}
+                <div><label className="mb-1 block text-xs font-medium text-slate-600">Amount</label><input type="number" min="0" value={primaryProductForm.productAmount} onChange={(event) => setPrimaryProductForm((previous) => ({ ...previous, productAmount: event.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs" /></div>
+                <div><label className="mb-1 block text-xs font-medium text-slate-600">Status</label><SearchableSelect value={primaryProductForm.status} onChange={(value) => setPrimaryProductForm((previous) => ({ ...previous, status: value }))} options={[{ value: "Running", label: "Active" }, { value: "Deactive", label: "Inactive" }]} compact /></div>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3"><button type="button" onClick={() => setShowProductDetailsModal(false)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600">Cancel</button><button type="button" disabled={addingPrimaryProduct || primaryProductLicenseValidation.checking || primaryProductLicenseValidation.duplicate} onClick={handleAddPrimaryProduct} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60">{addingPrimaryProduct ? "Saving..." : editingCustomerProductIndex === null ? "Save Product" : "Update Product"}</button></div>
             </div>
           </div>
         )}

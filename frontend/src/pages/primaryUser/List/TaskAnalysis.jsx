@@ -4,7 +4,6 @@ import { AiOutlineProfile } from "react-icons/ai"
 import { useNavigate } from "react-router-dom"
 import BarLoader from "react-spinners/BarLoader"
 import { CardSkeletonLoader } from "../../../components/common/CardSkeletonLoader"
-import CurrentDate from "../../../components/common/CurrentDate"
 const TaskAnalysis = () => {
   const navigate = useNavigate()
   const [gridList, setgridList] = useState([])
@@ -12,7 +11,8 @@ const TaskAnalysis = () => {
   const [selectedCompanyBranch, setSelectedCompanyBranch] = useState(null)
   const { data: analysisleads, loading } = UseFetch(
     selectedCompanyBranch &&
-      `/lead/getalltaskAnalysisLeads?selectedBranch=${selectedCompanyBranch}&mode=summary`
+      `/lead/getalltaskAnalysisLeads?selectedBranch=${selectedCompanyBranch}&mode=summary`,
+    { cacheTime: 120000 }
   )
   useEffect(() => {
     try {
@@ -76,50 +76,6 @@ const TaskAnalysis = () => {
     setOpenModal(true)
   }
   */
-  const handleSelectedUser = (category, userId, userName) => {
-setActiveUserId(userId)
-    setselecteduserName(userName)
-    setselectedCategory({
-      Id: category.Id,
-      categoryName: category.categoryName
-    })
-    const filteredloggedUserItem = targetData?.userWiseResults.filter(
-      (item) => item.userId === userId
-    )
-    const filteredselectedCategory =
-      filteredloggedUserItem[0].categories.filter(
-        (item) => item.categoryId === category.Id
-      )
-    const summary = filteredselectedCategory.reduce(
-      (acc, cur) => {
-        acc.target += Number(cur.target || 0)
-        acc.achieved += Number(cur.achieved || 0)
-        acc.balance += Number(cur.balance || 0)
-        return acc
-      },
-      { target: 0, achieved: 0, balance: 0 }
-    )
-
-    setselectedDataPopup(summary)
-    if (filteredselectedCategory && filteredselectedCategory.length) {
-      // setacheivedProducts(
-      //   filteredselectedCategory[0]?.products?.map((product) => ({
-      //     productname: product.name,
-      //     amount: product.achieved
-      //   })) || []
-      // )
-  setacheivedProducts(
-        filteredselectedCategory.flatMap((item) =>
-          (item.products || []).map((product) => ({
-            productname: product.name,
-            amount: product.achieved
-          }))
-        )
-      )
-    } else {
-      setacheivedProducts([])
-    }
-  }
   return (
     <div className=" h-full bg-[#ADD8E6] overflow-hidden">
       <div className="flex h-full flex-col overflow-hidden">
@@ -133,10 +89,6 @@ setActiveUserId(userId)
           <div className="flex flex-col flex-1 bg-[#ADD8E6]">
             <div className="flex justify-between m-2 mx-4">
               <h2 className="text-lg font-bold">Task Analysis</h2>
-              <div className="flex justify-between ">
-              
-                <CurrentDate />
-              </div>
             </div>
 
             <div className="h-auto border border-gray-100 p-3 mx-4 rounded-xl shadow-xl bg-white mb-3">

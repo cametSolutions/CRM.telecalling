@@ -210,7 +210,6 @@ console.log("response.data",response.data.data)
     const staffMap = {}
     console.log(rows)
     rows.forEach((row) => {
-      if (String(row.branch) !== String(reduxselectedBranch)) return
       const staffKey = row.staffId
       if (!staffKey) return
 
@@ -426,7 +425,6 @@ console.log("hhhhh")
     const staffMap = {}
 
     rows.forEach((row) => {
-      if (String(row.branch) !== String(reduxselectedBranch)) return
       const staffKey = row.staffId
       if (!staffKey) return
 
@@ -478,9 +476,7 @@ console.log("hhhhh")
     const rows = Array.isArray(report.mappeddata) ? report.mappeddata : []
 
     // Filter by selected branch and map to product view
-    const productData = rows
-      .filter((row) => String(row.branch) === String(reduxselectedBranch))
-      .map((row) => ({
+    const productData = rows.map((row) => ({
         staffId: row.staffId,
         productId: row.productId,
         branchId: row.branch,

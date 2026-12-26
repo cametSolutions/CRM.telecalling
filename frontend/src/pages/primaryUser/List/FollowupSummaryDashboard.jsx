@@ -5,6 +5,7 @@ import UseFetch from "../../../hooks/useFetch"
 import { getLocalStorageItem } from "../../../helper/localstorage"
 import { useNavigate } from "react-router-dom"
 import { PerformanceModal } from "../../../components/primaryUser/PerformanceModal"
+import MyDatePicker from "../../../components/common/MyDatePicker"
 import { StaticSidebar } from "../../../components/primaryUser/StaticSidebar"
 import AdminHeader from "../../../header/AdminHeader"
 import StaffHeader from "../../../header/StaffHeader"
@@ -38,6 +39,10 @@ export default function FollowupSummaryDashboard() {
     startDate: "",
     endDate: ""
   })
+  const [requestDate, setRequestDate] = useState({
+    startDate: "",
+    endDate: ""
+  })
   const [data, setData] = useState([])
   // const [selectedBranch, setselectedBranch] = useState(null)
   const [userbranches, setuserBranches] = useState([])
@@ -56,10 +61,11 @@ export default function FollowupSummaryDashboard() {
   const [achievedproducts, setacheivedProducts] = useState([])
   const [selectedPeriod, setselectedPeriod] = useState("")
   const { data: followup } = UseFetch(
-    date.startDate &&
-      date.endDate &&
+    requestDate.startDate &&
+      requestDate.endDate &&
       selectedBranch &&
-      `/lead/getfollowupsummaryReport?startDate=${date.startDate}&endDate=${date.endDate}&branchId=${selectedBranch}`
+      `/lead/getfollowupsummaryReport?startDate=${requestDate.startDate}&endDate=${requestDate.endDate}&branchId=${selectedBranch}`,
+    { cacheTime: 120000 }
   )
 
 console.log(followup)
@@ -67,14 +73,14 @@ console.log(followup)
   console.log(date.startDate)
   console.log(date.endDate)
   const { data: branchProduct } = UseFetch(
-    selectedBranch && `/product/getallbranchProduct?branch=${selectedBranch}`
+    openModal && selectedBranch && `/product/getallbranchProduct?branch=${selectedBranch}`
   )
   useEffect(() => {
     if (selectedCategory) {
       console.log("jj")
       const Datas = targetData?.userWiseResults
 
-      const filteredList = branchProduct
+      const filteredList = (branchProduct || [])
         .filter(
           (item) =>
             item.selected?.some(
@@ -159,6 +165,11 @@ useEffect(() => {
 
   setdate({ startDate, endDate })
 }, [])
+
+  useEffect(() => {
+    const timeoutId = setTimeout(() => setRequestDate(date), 300)
+    return () => clearTimeout(timeoutId)
+  }, [date])
   console.log(date)
 
   // branches
@@ -201,12 +212,27 @@ useEffect(() => {
     "Conversion %"
   ]
 
-  const handleStartChange = (value) => {
-    setdate((prev) => ({ ...prev, startDate: value }))
-  }
+  const setDateRange = (updater) => {
+    setdate((currentDateRange) => {
+      const nextDateRange =
+        typeof updater === "function" ? updater(currentDateRange) : updater
+      const toDateInputValue = (value) => {
+        if (!value) return ""
+        if (typeof value === "string") return value
 
-  const handleEndChange = (value) => {
-    setdate((prev) => ({ ...prev, endDate: value }))
+        const localDate = new Date(value)
+        localDate.setMinutes(
+          localDate.getMinutes() - localDate.getTimezoneOffset()
+        )
+        return localDate.toISOString().split("T")[0]
+      }
+
+      return {
+        ...nextDateRange,
+        startDate: toDateInputValue(nextDateRange.startDate),
+        endDate: toDateInputValue(nextDateRange.endDate)
+      }
+    })
   }
   console.log(date)
   console.log("hhhh")
@@ -252,7 +278,7 @@ console.log(header)
     console.log(id)
     console.log(name)
     console.log("hh")
-    const filteredList = branchProduct
+    const filteredList = (branchProduct || [])
       .filter(
         (item) =>
           item.selected?.some(
@@ -616,29 +642,13 @@ header:"Converted",
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-slate-500">
-                      From
-                    </span>
-                    <input
-                      type="date"
-                      value={date.startDate}
-                      onChange={(e) => handleStartChange(e.target.value)}
-                      className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-800
-                 shadow-inner focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-slate-500">
-                      To
-                    </span>
-                    <input
-                      type="date"
-                      value={date.endDate}
-                      onChange={(e) => handleEndChange(e.target.value)}
-                      className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-800
-                 shadow-inner focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
+                  <div className="min-w-[17rem]">
+                    <MyDatePicker
+                      setDates={setDateRange}
+                      dates={date}
+                      compact
+                      inlineOnMobile
+                      paymentHistoryStyle
                     />
                   </div>
                 </div>

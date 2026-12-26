@@ -49,6 +49,11 @@ const CallRegistrationSchema = new mongoose.Schema(
           },
           solution: String,
           status: String,
+          googleReview: {
+            type: String,
+            enum: ["yes", "no"],
+            default: "no"
+          },
           attendedBy: [],
           completedBy: []
         }
@@ -68,7 +73,9 @@ CallRegistrationSchema.index({ "callregistration.product": 1 });
 CallRegistrationSchema.index({ "callregistration.branchName": 1 });
 CallRegistrationSchema.index({ "callregistration.formdata.status": 1 });
 CallRegistrationSchema.index({ "callregistration.formdata.attendedBy": 1 });
+CallRegistrationSchema.index({ "callregistration.formdata.attendedBy.callerId": 1 });
 CallRegistrationSchema.index({ "callregistration.formdata.completedBy": 1 });
 CallRegistrationSchema.index({ "callregistration.timedata.startTime": 1 });
+CallRegistrationSchema.index({ "callregistration.formdata.attendedBy.calldate": 1 });
 
 export default mongoose.model("CallRegistration", CallRegistrationSchema)

@@ -181,6 +181,7 @@ const activityLogItemSchema = new mongoose.Schema(
     taskDescription: { type: String, trim: true, default: "" },
     taggedLicenseNumber: { type: Number, default: null, set: toNullableNumber },
     taskTitle: { type: String, trim: true, default: "" },
+    priority: { type: String, enum: ["High", "Medium", "Low"], default: "Medium" },
     allocationDescription: { type: String, trim: true, default: "" },
     taskRemark: { type: String, trim: true, default: "" },
     taskStatus: {
@@ -226,6 +227,7 @@ const activityLogItemSchema = new mongoose.Schema(
     nextFollowUpDate: { type: Date, default: null },
     allocationDate: { type: Date, default: null },
     allocationTime: { type: String, trim: true, default: "" },
+    deliveryDate: { type: Date, default: null },
     expectedCompletionDate: { type: Date, default: null },
     taskSubmissionDate: { type: Date, default: null },
     taskfromFollowup: { type: Boolean, default: false },
@@ -287,6 +289,7 @@ const leadSchema = new mongoose.Schema(
       default: null,
     },
     dueDate: { type: Date, default: null },
+    deliveryDate: { type: Date, default: null },
     paymentVerified: { type: Boolean, default: false },
     source: { type: String, trim: true, default: "" },
     excessPaidAmount: { type: Number, default: 0, set: toZeroNumber },
@@ -463,6 +466,8 @@ const rejectUnsafeActivityLogUpdate = function (next) {
 
 leadSchema.index({ leadBranch: 1, leadLost: 1, createdAt: -1 });
 leadSchema.index({ leadBranch: 1, leadConvertedDate: 1 });
+leadSchema.index({ leadBranch: 1, leadLostDate: 1 });
+leadSchema.index({ leadBranch: 1, leadLost: 1, leadLostDate: -1 });
 // Matches Closed Leads' branch/status/date-range lookup and newest-first sort.
 leadSchema.index({
   leadBranch: 1,
@@ -482,6 +487,11 @@ leadSchema.index({
   "activityLog.taskClosed": 1,
 });
 leadSchema.index({ leadBranch: 1, "activityLog.taskTo": 1, "activityLog.followupClosed": 1 });
+leadSchema.index({
+  leadBranch: 1,
+  "activityLog.taskTo": 1,
+  "activityLog.submissionDate": 1
+});
 leadSchema.index({ leadBranch: 1, "paymentHistory.paymentVerified": 1 });
 // Used by the verified collections date-range query.
 leadSchema.index({
