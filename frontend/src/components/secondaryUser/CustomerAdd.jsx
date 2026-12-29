@@ -1982,7 +1982,7 @@ setTableData((prev) => {
                 </select>
               </InfoInputCard>
 
-              <InfoInputCard
+              {!isPartnerCustomer && <InfoInputCard
                   icon={<FaLandmark size={12} />}
                   iconBg="bg-[#fff8df]"
                   iconColor="text-[#d1a91b]"
@@ -2010,7 +2010,7 @@ setTableData((prev) => {
                       </select>
                     )}
                   />
-                </InfoInputCard>
+                </InfoInputCard>}
 
               <InfoInputCard
                 icon={<FaHashtag size={12} />}
