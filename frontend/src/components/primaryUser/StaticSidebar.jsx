@@ -8,7 +8,7 @@ import { setsliceselectedBranch } from "../../../slices/companyBranchSlice.js"
 import { useSelector } from "react-redux"
 import api from "../../api/api"
 import SkeletonTable from "../loader/SkeletonTable"
-import Sidebar from "./Sidebar"
+import Sidebar, { getPeriodRange } from "./Sidebar"
 import { toast } from "react-toastify"
 import { useDispatch } from "react-redux"
 export const StaticSidebar = ({
@@ -133,16 +133,20 @@ export const StaticSidebar = ({
   }, [yearSelected])
 
   useEffect(() => {
+    if (Number(data?.selectedYear) !== Number(selectedYear)) return
     const defaultPeriod = data?.selectedPeriodName
     if (defaultPeriod && defaultPeriod !== selectedPeriod) {
+      const firstMonth = getPeriodRange(defaultPeriod)?.startNum || selectedMonth
       setselectedPeriod(defaultPeriod)
-      onselectedPeriodChange?.(defaultPeriod, selectedMonth)
+      onselectedPeriodChange?.(defaultPeriod, firstMonth)
     }
   }, [
     data?.selectedPeriodName,
+    data?.selectedYear,
     onselectedPeriodChange,
     selectedMonth,
-    selectedPeriod
+    selectedPeriod,
+    selectedYear
   ])
 
   useEffect(() => {
@@ -218,7 +222,7 @@ export const StaticSidebar = ({
         })
       setcategorylist(updatedCategories)
     } else {
-      setTargetData([])
+      setTargetData(data)
       setcategorylist([])
     }
   }, [data, setTargetData, user?._id])

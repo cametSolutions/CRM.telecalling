@@ -83,7 +83,7 @@ const getShortMonth = (monthName = "") => {
   return SHORT_MONTH_MAP[key] || String(monthName).slice(0, 3)
 }
 
-const getPeriodRange = (periodLabel) => {
+export const getPeriodRange = (periodLabel) => {
   if (!periodLabel) return null
   const cleaned = String(periodLabel).trim()
   const match = cleaned.match(/^([A-Za-z]+)\s*-\s*([A-Za-z]+)\s+(\d{4})$/)
